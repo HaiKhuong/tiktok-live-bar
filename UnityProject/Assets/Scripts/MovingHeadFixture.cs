@@ -24,6 +24,10 @@ namespace TikTokLiveGame
         private MovingHeadStyle style;
         private Light spot;
         private LineRenderer beam;
+        private Transform lensHalo;
+        private Material lensHaloMaterial;
+        private Transform floorPool;
+        private Material floorPoolMaterial;
         private float baseStartWidth;
         private float baseEndWidth;
 
@@ -54,14 +58,36 @@ namespace TikTokLiveGame
             beam.useWorldSpace = true;
             beam.positionCount = 2;
             beam.numCapVertices = 4;
-            baseStartWidth = wash ? 0.28f : beamStyle ? 0.035f : gobo ? 0.06f : 0.075f;
-            baseEndWidth = wash ? 0.92f : beamStyle ? 0.095f : gobo ? 0.22f : 0.24f;
+            baseStartWidth = wash ? 0.26f : beamStyle ? 0.10f : gobo ? 0.14f : 0.16f;
+            baseEndWidth = wash ? 1.55f : beamStyle ? 0.36f : gobo ? 0.78f : 0.85f;
             beam.startWidth = baseStartWidth;
             beam.endWidth = baseEndWidth;
-            beam.sharedMaterial = GameMaterials.BackgroundSprite();
-            beam.startColor = new Color(color.r, color.g, color.b, wash ? 0.045f : beamStyle ? 0.17f : gobo ? 0.1f : 0.12f);
-            beam.endColor = new Color(color.r, color.g, color.b, 0.008f);
+            beam.sharedMaterial = GameMaterials.AdditiveBeam();
+            beam.startColor = new Color(color.r, color.g, color.b, wash ? 0.32f : beamStyle ? 0.68f : gobo ? 0.48f : 0.52f);
+            beam.endColor = new Color(color.r, color.g, color.b, wash ? 0.04f : beamStyle ? 0.11f : 0.07f);
             beam.enabled = true;
+
+            GameObject haloObj = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            haloObj.name = "Lens Halo";
+            Destroy(haloObj.GetComponent<Collider>());
+            haloObj.transform.SetParent(transform, false);
+            haloObj.transform.localPosition = new Vector3(0f, 0.08f, 0.34f);
+            float haloSize = wash ? 0.72f : beamStyle ? 0.62f : 0.56f;
+            haloObj.transform.localScale = new Vector3(haloSize, haloSize, 1f);
+            lensHalo = haloObj.transform;
+            lensHaloMaterial = GameMaterials.AdditiveSoftGlow(new Color(color.r, color.g, color.b, 0.85f));
+            haloObj.GetComponent<Renderer>().sharedMaterial = lensHaloMaterial;
+
+            GameObject poolObj = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            poolObj.name = "Floor Light Pool";
+            Destroy(poolObj.GetComponent<Collider>());
+            poolObj.transform.SetParent(transform.parent, true);
+            poolObj.transform.rotation = Quaternion.Euler(90f, 0f, 0f);
+            float poolSize = wash ? 3.4f : beamStyle ? 1.35f : gobo ? 2.2f : 2.35f;
+            poolObj.transform.localScale = new Vector3(poolSize, poolSize, 1f);
+            floorPool = poolObj.transform;
+            floorPoolMaterial = GameMaterials.AdditiveSoftGlow(new Color(color.r, color.g, color.b, wash ? 0.22f : beamStyle ? 0.42f : 0.3f));
+            poolObj.GetComponent<Renderer>().sharedMaterial = floorPoolMaterial;
         }
 
         private void Update()
@@ -80,11 +106,11 @@ namespace TikTokLiveGame
                 Mathf.Lerp(-3.5f, 4.2f, Mathf.Sin(time * (speed * 0.81f) + phase * 1.23f) * 0.5f + 0.5f)
             );
 
-            if (wash)
-            {
-                beam.startColor = new Color(baseColor.r, baseColor.g, baseColor.b, 0.055f);
-                beam.endColor = new Color(baseColor.r, baseColor.g, baseColor.b, 0.008f);
-            }
+            float startAlpha = (wash ? 0.28f : beamStyle ? 0.62f : gobo ? 0.45f : 0.5f) * (0.82f + beatPulse * 0.42f);
+            float endAlpha = (wash ? 0.035f : beamStyle ? 0.1f : 0.065f) * (0.8f + beatPulse * 0.45f);
+            beam.startColor = new Color(baseColor.r, baseColor.g, baseColor.b, Mathf.Clamp01(startAlpha));
+            beam.endColor = new Color(baseColor.r, baseColor.g, baseColor.b, Mathf.Clamp01(endAlpha));
+
             spot.color = baseColor;
             float baseIntensity = wash ? 0.62f : beamStyle ? 2.7f : gobo ? 2.15f : 1.9f;
             float pulseIntensity = wash ? 0.42f : beamStyle ? 1.35f : gobo ? 1.05f : 0.9f;
@@ -92,10 +118,35 @@ namespace TikTokLiveGame
             transform.position = origin;
             transform.LookAt(target);
             if (gobo) transform.Rotate(Vector3.forward, time * (style == MovingHeadStyle.GoboStar ? 21f : -15f) + phase * 18f, Space.Self);
-            beam.startWidth = baseStartWidth * (0.82f + beatPulse * 0.45f);
-            beam.endWidth = baseEndWidth * (0.82f + beatPulse * 0.45f);
-            beam.SetPosition(0, origin);
+
+            Vector3 lensWorldPos = transform.TransformPoint(new Vector3(0f, 0.08f, 0.32f));
+            beam.startWidth = baseStartWidth * (0.85f + beatPulse * 0.45f);
+            beam.endWidth = baseEndWidth * (0.85f + beatPulse * 0.35f);
+            beam.SetPosition(0, lensWorldPos);
             beam.SetPosition(1, target);
+
+            if (lensHalo != null)
+            {
+                if (Camera.main != null)
+                    lensHalo.rotation = Camera.main.transform.rotation;
+                float haloSize = (wash ? 0.68f : beamStyle ? 0.62f : 0.55f) * (0.9f + beatPulse * 0.35f);
+                lensHalo.localScale = new Vector3(haloSize, haloSize, 1f);
+                if (lensHaloMaterial != null)
+                    lensHaloMaterial.SetColor("_Color", new Color(Mathf.Lerp(baseColor.r, 1f, 0.35f), Mathf.Lerp(baseColor.g, 1f, 0.35f), Mathf.Lerp(baseColor.b, 1f, 0.35f), Mathf.Clamp01(0.75f + beatPulse * 0.25f)));
+            }
+
+            if (floorPool != null)
+            {
+                floorPool.position = new Vector3(target.x, 0.03f, target.z);
+                float poolBase = wash ? 3.4f : beamStyle ? 1.35f : gobo ? 2.2f : 2.35f;
+                float poolScale = poolBase * (0.92f + beatPulse * 0.24f);
+                floorPool.localScale = new Vector3(poolScale, poolScale, 1f);
+                if (floorPoolMaterial != null)
+                {
+                    float poolAlpha = (wash ? 0.2f : beamStyle ? 0.38f : 0.28f) * (0.82f + beatPulse * 0.45f);
+                    floorPoolMaterial.SetColor("_Color", new Color(baseColor.r, baseColor.g, baseColor.b, Mathf.Clamp01(poolAlpha)));
+                }
+            }
         }
 
         private static Texture2D CookieForStyle(MovingHeadStyle fixtureStyle)

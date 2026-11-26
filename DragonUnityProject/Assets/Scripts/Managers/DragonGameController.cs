@@ -1,0 +1,604 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace TikTokLiveGame
+{
+    public sealed class DragonGameController : MonoBehaviour
+    {
+        private TikTokWebSocketClient client;
+        private DragonManager dragonManager;
+        private readonly List<FeedItem> feed = new();
+
+        private string tiktokUsername = "";
+        private string connectionStatus = "Đang chờ TikTokBridge...";
+        private string bannerText = "";
+        private float bannerUntil;
+        private DragonPlayerData focusedDragon;
+
+        private bool controlsVisible = false;
+        private bool hudVisible = true;
+        private bool chromaMode;
+        private int demoCounter = 1;
+        private string demoCountInput = "10";
+
+        private bool stylesReady;
+        private GUIStyle panelStyle;
+        private GUIStyle titleStyle;
+        private GUIStyle labelStyle;
+        private GUIStyle smallStyle;
+        private GUIStyle controlSmallStyle;
+        private GUIStyle buttonStyle;
+        private GUIStyle inputStyle;
+        private GUIStyle bannerStyle;
+        private GUIStyle top5RowStyle;
+        private GUIStyle feedStyle;
+        private Texture2D skBackTex;
+        private Texture2D skFillTex;
+        private Texture2D top5BoardTex;
+        private Texture2D focusedCardTex;
+        private Texture2D guideBoardTex;
+        private float top5BoardBottomY = 86f;
+
+        public void Initialize(TikTokWebSocketClient wsClient, DragonManager manager)
+        {
+            client = wsClient;
+            dragonManager = manager;
+            tiktokUsername = PlayerPrefs.GetString("TikTokUsername", string.Empty);
+
+            client.EventReceived += HandleLiveEvent;
+            dragonManager.FeedMessage += AddFeed;
+            dragonManager.BannerMessage += ShowBanner;
+            dragonManager.FocusedDragonChanged += d => focusedDragon = d;
+        }
+
+        private void Update()
+        {
+            if (Input.GetKeyDown(KeyCode.F1)) controlsVisible = !controlsVisible;
+            if (Input.GetKeyDown(KeyCode.F2)) ToggleChroma();
+            if (Input.GetKeyDown(KeyCode.F3)) hudVisible = !hudVisible;
+            if (Input.GetKeyDown(KeyCode.F11)) Screen.fullScreen = !Screen.fullScreen;
+
+            for (int i = feed.Count - 1; i >= 0; i--)
+                if (Time.unscaledTime - feed[i].Time > 10f) feed.RemoveAt(i);
+        }
+
+        private void HandleLiveEvent(TikTokEvent ev)
+        {
+            if (ev.type == "status") connectionStatus = ev.message;
+            dragonManager.HandleEvent(ev);
+        }
+
+        private void AddFeed(string text, Color color)
+        {
+            feed.Add(new FeedItem { Text = text, Color = color, Time = Time.unscaledTime });
+            if (feed.Count > 7) feed.RemoveAt(0);
+        }
+
+        private void ShowBanner(string text)
+        {
+            bannerText = text;
+            bannerUntil = Time.unscaledTime + 4f;
+        }
+
+        private void ToggleChroma()
+        {
+            chromaMode = !chromaMode;
+            if (Camera.main != null)
+                Camera.main.backgroundColor = chromaMode ? new Color(0f, 1f, 0f, 1f) : new Color(0.05f, 0.07f, 0.12f, 1f);
+        }
+
+        private void OnGUI()
+        {
+            EnsureStyles();
+            float scale = Mathf.Clamp(Mathf.Min(Screen.width / 540f, Screen.height / 960f), 0.75f, 1.5f);
+            Matrix4x4 prev = GUI.matrix;
+            GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f));
+            float w = Screen.width / scale;
+            float h = Screen.height / scale;
+
+            top5BoardBottomY = 86f;
+            if (hudVisible)
+            {
+                DrawHeader(w);
+                DrawTop5Board(w);
+                DrawFocusedDragonCard(w, h);
+                DrawGuideBoard(w, h);
+            }
+            DrawFeed(w);
+            if (controlsVisible) DrawControls(w);
+
+            if (Time.unscaledTime < bannerUntil && !string.IsNullOrEmpty(bannerText))
+                GUI.Box(new Rect(18f, 108f, w - 36f, 54f), bannerText, bannerStyle);
+
+            GUI.matrix = prev;
+        }
+
+        private void DrawHeader(float w)
+        {
+            const int totalH = 68;
+            Color topColor = new(1f, 0.90f, 0.15f);
+            Color midColor = new(1f, 0.48f, 0.08f);
+            Color botColor = new(0.92f, 0.10f, 0.10f);
+
+            for (int s = 0; s < totalH; s++)
+            {
+                float t = s / (float)(totalH - 1);
+                GUI.BeginGroup(new Rect(8f, 12f + s, w - 16f, 1f));
+                GUI.color = t < 0.5f
+                    ? Color.Lerp(topColor, midColor, t * 2f)
+                    : Color.Lerp(midColor, botColor, (t - 0.5f) * 2f);
+                GUI.Label(new Rect(0f, -s, w - 16f, 96f), "LONG TỘC ĐẠI CHIẾN", titleStyle);
+                GUI.EndGroup();
+            }
+            GUI.color = Color.white;
+        }
+
+        private void DrawTop5Board(float w)
+        {
+            if (dragonManager == null || dragonManager.Count == 0) return;
+
+            List<DragonPlayerData> top = new(dragonManager.GetTopDragons(5));
+            if (top.Count == 0) return;
+
+            if (top5BoardTex != null)
+            {
+                float boxW = Mathf.Min(236f, w * 0.45f);
+                float boxH = boxW * (top5BoardTex.height / (float)top5BoardTex.width);
+                float x = w - boxW - 8f;
+                const float y = 86f;
+                top5BoardBottomY = y + boxH;
+
+                GUI.DrawTexture(new Rect(x, y, boxW, boxH), top5BoardTex, ScaleMode.ScaleToFit, true);
+
+                float[] rowCenters = { 0.3982f, 0.5306f, 0.6623f, 0.7971f, 0.9311f };
+                float rowH = boxH * 0.088f;
+                float textX = x + boxW * 0.24f;
+                float textW = boxW * 0.70f;
+
+                for (int i = 0; i < top.Count && i < 5; i++)
+                {
+                    DragonPlayerData d = top[i];
+                    DragonSpecies sp = DragonCatalog.GetSpecies(d.speciesId);
+                    string el = DragonCatalog.FormatElements(sp);
+                    int atk = DragonCatalog.GetEffectiveAtk(d);
+                    float rowY = y + boxH * rowCenters[i] - rowH * 0.5f;
+
+                    GUI.color = i switch
+                    {
+                        0 => new Color(1f, 0.92f, 0.35f),
+                        1 => new Color(0.88f, 0.94f, 1f),
+                        2 => new Color(1f, 0.72f, 0.42f),
+                        _ => Color.white
+                    };
+                    GUI.Label(new Rect(textX, rowY, textW, rowH),
+                        $"{DragonNameFilter.MaskBanned(d.nickname)} [{el}] Lv.{d.level} • {atk}", top5RowStyle);
+                }
+                GUI.color = Color.white;
+                return;
+            }
+
+            const float fallbackW = 248f;
+            float fx = w - fallbackW - 14f;
+            const float fy = 104f;
+            int idx = 0;
+            float fRowH = 22f;
+            float fallbackH = 34f + top.Count * fRowH;
+            top5BoardBottomY = fy + fallbackH;
+            GUI.Box(new Rect(fx, fy, fallbackW, fallbackH), GUIContent.none, panelStyle);
+            GUI.color = new Color(1f, 0.85f, 0.25f);
+            GUI.Label(new Rect(fx + 10f, fy + 6f, fallbackW - 20f, 22f), "TOP 5 RỒNG MẠNH", labelStyle);
+            GUI.color = Color.white;
+
+            foreach (DragonPlayerData d in top)
+            {
+                DragonSpecies sp = DragonCatalog.GetSpecies(d.speciesId);
+                string el = DragonCatalog.FormatElements(sp);
+                int atk = DragonCatalog.GetEffectiveAtk(d);
+                GUI.color = idx switch
+                {
+                    0 => new Color(1f, 0.86f, 0.25f),
+                    1 => new Color(0.85f, 0.9f, 0.98f),
+                    2 => new Color(1f, 0.65f, 0.35f),
+                    _ => Color.white
+                };
+                GUI.Label(new Rect(fx + 10f, fy + 28f + idx * fRowH, fallbackW - 20f, fRowH),
+                    $"#{idx + 1} {DragonNameFilter.MaskBanned(d.nickname)} [{el}] Lv.{d.level} • {atk}", smallStyle);
+                idx++;
+            }
+            GUI.color = Color.white;
+        }
+
+        private void DrawFocusedDragonCard(float w, float h)
+        {
+            if (focusedDragon == null) return;
+            if (Camera.main != null && Camera.main.TryGetComponent(out DragonCameraController cam) && !cam.IsFocused)
+                return;
+            DragonSpecies sp = DragonCatalog.GetSpecies(focusedDragon.speciesId);
+            DragonEvolutionStage stage = DragonCatalog.GetEvolutionStage(focusedDragon.level);
+            SkState skState = DragonCatalog.GetSkState(focusedDragon.sk);
+            int maxHp = DragonCatalog.GetMaxHp(focusedDragon);
+            int atk = DragonCatalog.GetEffectiveAtk(focusedDragon);
+            int expNext = DragonCatalog.GetExpToNextLevel(focusedDragon.level);
+            float skRatio = focusedDragon.sk <= 100 ? Mathf.Clamp01(focusedDragon.sk / 100f) : 1f;
+            float expRatio = Mathf.Clamp01((float)focusedDragon.exp / Mathf.Max(1, expNext));
+
+            if (focusedCardTex != null)
+            {
+                float fcW = Mathf.Min(360f, w * 0.68f);
+                float fcH = fcW * (focusedCardTex.height / (float)focusedCardTex.width);
+                float cx = w - fcW - 10f;
+                float cy = h - fcH - 14f;
+
+                GUI.DrawTexture(new Rect(cx, cy, fcW, fcH), focusedCardTex, ScaleMode.ScaleToFit, true);
+
+                int focusTier = Mathf.Max(0, focusedDragon.level / 10);
+                Sprite[] dragonFrames = DragonSpriteLibrary.GetDragonFrames(focusedDragon.speciesId, focusTier);
+                if (dragonFrames != null && dragonFrames.Length > 0 && dragonFrames[0] != null)
+                {
+                    Sprite frame0 = dragonFrames[0];
+                    Texture2D tex = frame0.texture;
+                    Rect tr = frame0.textureRect;
+                    Rect uv = new(tr.x / tex.width, tr.y / tex.height, tr.width / tex.width, tr.height / tex.height);
+
+                    float circleCx = cx + fcW * 0.168f;
+                    float circleCy = cy + fcH * 0.268f;
+                    float drawW = fcW * 0.175f;
+                    float drawH = drawW * (tr.height / Mathf.Max(1f, tr.width));
+                    Rect avatarRect = new(circleCx - drawW * 0.5f, circleCy - drawH * 0.5f, drawW, drawH);
+
+                    Color prevCol = GUI.color;
+                    GUI.color = sp.BodyTint;
+                    GUI.DrawTextureWithTexCoords(avatarRect, tex, uv, true);
+                    GUI.color = prevCol;
+                }
+
+                GUIStyle nameBanner = new(labelStyle) { fontSize = 14, alignment = TextAnchor.MiddleLeft, clipping = TextClipping.Clip, wordWrap = false };
+                nameBanner.normal.textColor = Color.white;
+                GUI.Label(new Rect(cx + fcW * 0.305f, cy + fcH * 0.235f, fcW * 0.535f, fcH * 0.15f),
+                    $"{DragonNameFilter.MaskBanned(focusedDragon.nickname)} • {sp.Name} [{DragonCatalog.FormatElements(sp)}]", nameBanner);
+
+                GUIStyle statVal = new(labelStyle) { fontSize = 17, alignment = TextAnchor.MiddleLeft, clipping = TextClipping.Clip, wordWrap = false };
+                statVal.normal.textColor = Color.white;
+                GUI.Label(new Rect(cx + fcW * 0.215f, cy + fcH * 0.495f, fcW * 0.13f, fcH * 0.13f),
+                    $"{focusedDragon.level}", statVal);
+                GUI.Label(new Rect(cx + fcW * 0.435f, cy + fcH * 0.495f, fcW * 0.18f, fcH * 0.13f),
+                    $"{maxHp}", statVal);
+                GUI.Label(new Rect(cx + fcW * 0.715f, cy + fcH * 0.495f, fcW * 0.21f, fcH * 0.13f),
+                    $"{atk}", statVal);
+
+                Color skCol = skState switch
+                {
+                    SkState.Exhausted => new Color(0.55f, 0.55f, 0.62f),
+                    SkState.Awakened => new Color(1f, 0.80f, 0.18f),
+                    SkState.Frenzied => new Color(1f, 0.42f, 0.22f),
+                    SkState.Excited => new Color(0.25f, 0.92f, 0.95f),
+                    _ => new Color(0.25f, 0.92f, 0.45f)
+                };
+                Rect skRect = new(cx + fcW * 0.290f, cy + fcH * 0.713f, fcW * 0.485f, fcH * 0.078f);
+                DrawRoundedBar(skRect, skRatio, skCol);
+
+                Color expCol = focusedDragon.level >= focusedDragon.unlockedCap
+                    ? new Color(1f, 0.82f, 0.18f)
+                    : new Color(0.20f, 0.75f, 1f);
+                Rect expRect = new(cx + fcW * 0.163f, cy + fcH * 0.875f, fcW * 0.650f, fcH * 0.088f);
+                DrawRoundedBar(expRect, expRatio, expCol);
+
+                GUI.color = Color.white;
+                GUIStyle pillText = new(smallStyle) { fontSize = 14, alignment = TextAnchor.MiddleCenter, clipping = TextClipping.Clip, wordWrap = false };
+                pillText.normal.textColor = Color.white;
+                GUI.Label(new Rect(cx + fcW * 0.805f, cy + fcH * 0.713f, fcW * 0.125f, fcH * 0.088f),
+                    $"{focusedDragon.sk}%", pillText);
+                GUI.Label(new Rect(cx + fcW * 0.820f, cy + fcH * 0.872f, fcW * 0.125f, fcH * 0.088f),
+                    $"{Mathf.RoundToInt(expRatio * 100f)}%", pillText);
+
+                GUIStyle expOverlay = new(smallStyle) { fontSize = 12, alignment = TextAnchor.MiddleCenter, clipping = TextClipping.Clip, wordWrap = false };
+                expOverlay.normal.textColor = Color.white;
+                GUI.Label(new Rect(expRect.x, expRect.y - 1f, expRect.width, expRect.height + 2f),
+                    $"{focusedDragon.exp}/{expNext}", expOverlay);
+                return;
+            }
+
+            float cardW = Mathf.Min(230f, w - 28f);
+            float x = w - cardW - 14f;
+            float innerW = cardW - 24f;
+
+            string line1 = $"{DragonNameFilter.MaskBanned(focusedDragon.nickname)} — {sp.Name} ({DragonCatalog.FormatElements(sp)})";
+            string line2 = $"Lv.{focusedDragon.level} ({DragonCatalog.StageName(stage)}) | HP {maxHp} | ATK {atk}";
+            string line3 = $"SK: {focusedDragon.sk} ({DragonCatalog.SkStateLabel(skState)})";
+            string line4 = $"EXP: {focusedDragon.exp}/{expNext}";
+
+            GUIStyle wrapSmall = new(smallStyle) { wordWrap = true };
+            GUIStyle wrapLabel = new(labelStyle) { wordWrap = true };
+            float h1 = Mathf.Max(18f, wrapLabel.CalcHeight(new GUIContent(line1), innerW));
+            float h2 = Mathf.Max(17f, wrapSmall.CalcHeight(new GUIContent(line2), innerW));
+            float h3 = Mathf.Max(17f, wrapSmall.CalcHeight(new GUIContent(line3), innerW));
+            float h4 = Mathf.Max(17f, wrapSmall.CalcHeight(new GUIContent(line4), innerW));
+
+            float boxH = 6f + h1 + h2 + h3 + 12f + h4 + 12f + 8f;
+            float y = h - boxH - 14f;
+
+            float y1 = y + 6f;
+            float y2 = y1 + h1;
+            float y3 = y2 + h2;
+            float skBarY = y3 + h3 + 3f;
+            float y4 = skBarY + 10f;
+            float expBarY = y4 + h4 + 3f;
+
+            GUI.Box(new Rect(x, y, cardW, boxH), GUIContent.none, panelStyle);
+            GUI.Label(new Rect(x + 12f, y1, innerW, h1), line1, wrapLabel);
+            GUI.Label(new Rect(x + 12f, y2, innerW, h2), line2, wrapSmall);
+            GUI.Label(new Rect(x + 12f, y3, innerW, h3), line3, wrapSmall);
+
+            GUI.DrawTexture(new Rect(x + 12f, skBarY, innerW, 7f), skBackTex);
+            float ratio = focusedDragon.sk <= 100 ? Mathf.Clamp01(focusedDragon.sk / 100f) : 1f;
+            GUI.DrawTexture(new Rect(x + 12f, skBarY, innerW * ratio, 7f), skFillTex);
+
+            GUI.Label(new Rect(x + 12f, y4, innerW, h4), line4, wrapSmall);
+            GUI.DrawTexture(new Rect(x + 12f, expBarY, innerW, 6f), skBackTex);
+            expRatio = Mathf.Clamp01((float)focusedDragon.exp / Mathf.Max(1, expNext));
+            GUI.color = focusedDragon.level >= focusedDragon.unlockedCap ? new Color(1f, 0.85f, 0.2f) : new Color(0.22f, 0.78f, 1f);
+            GUI.DrawTexture(new Rect(x + 12f, expBarY, innerW * expRatio, 6f), skFillTex);
+            GUI.color = Color.white;
+        }
+
+        private void DrawPkOverlay(float w)
+        {
+            PkUiState pk = dragonManager.ActivePkState;
+            if (pk == null || pk.Attacker == null || pk.Defender == null) return;
+
+            float panelW = w - 28f;
+            float y = 262f;
+            GUI.Box(new Rect(14f, y, panelW, 74f), GUIContent.none, panelStyle);
+
+            DragonSpecies spA = DragonCatalog.GetSpecies(pk.Attacker.speciesId);
+            DragonSpecies spD = DragonCatalog.GetSpecies(pk.Defender.speciesId);
+            float sideW = (panelW - 90f) * 0.5f;
+
+            // Left: Attacker
+            GUI.Label(new Rect(24f, y + 8f, sideW, 20f),
+                $"{pk.Attacker.nickname} [{DragonCatalog.ElementName(spA.Element)}] Lv.{pk.Attacker.level}", labelStyle);
+            GUI.DrawTexture(new Rect(24f, y + 32f, sideW, 10f), skBackTex);
+            GUI.color = new Color(0.25f, 0.9f, 0.45f);
+            GUI.DrawTexture(new Rect(24f, y + 32f, sideW * Mathf.Clamp01(pk.AttackerHpPct), 10f), skFillTex);
+            GUI.color = Color.white;
+            GUI.Label(new Rect(24f, y + 46f, sideW, 18f), $"x{pk.MultA:0.##} hệ", smallStyle);
+
+            // Center: VS
+            string centerText = pk.IsVictoryPhase
+                ? "VS"
+                : $"VS\n{Mathf.CeilToInt(pk.TimeLeft)}s";
+            GUI.Label(new Rect(24f + sideW + 4f, y + 10f, 62f, 54f), centerText, bannerStyle);
+
+            // Right: Defender
+            float rightX = panelW + 14f - sideW - 10f;
+            GUI.Label(new Rect(rightX, y + 8f, sideW, 20f),
+                $"{pk.Defender.nickname} [{DragonCatalog.ElementName(spD.Element)}] Lv.{pk.Defender.level}", labelStyle);
+            GUI.DrawTexture(new Rect(rightX, y + 32f, sideW, 10f), skBackTex);
+            GUI.color = new Color(1f, 0.35f, 0.35f);
+            GUI.DrawTexture(new Rect(rightX, y + 32f, sideW * Mathf.Clamp01(pk.DefenderHpPct), 10f), skFillTex);
+            GUI.color = Color.white;
+            GUI.Label(new Rect(rightX, y + 46f, sideW, 18f), $"x{pk.MultD:0.##} hệ", smallStyle);
+        }
+
+        private void DrawRoundedBar(Rect rect, float ratio, Color fillColor)
+        {
+            float radius = rect.height * 0.5f;
+            GUI.DrawTexture(rect, skFillTex, ScaleMode.StretchToFill, true, 0f, Color.black, 0f, radius);
+            Rect track = new(rect.x + 1.5f, rect.y + 1.5f, Mathf.Max(0f, rect.width - 3f), Mathf.Max(1f, rect.height - 3f));
+            GUI.DrawTexture(track, skFillTex, ScaleMode.StretchToFill, true, 0f, new Color(0.08f, 0.10f, 0.16f, 0.95f), 0f, Mathf.Max(1f, radius - 1.5f));
+            float fillW = track.width * Mathf.Clamp01(ratio);
+            if (fillW > 1f)
+            {
+                Rect fill = new(track.x, track.y, fillW, track.height);
+                GUI.DrawTexture(fill, skFillTex, ScaleMode.StretchToFill, true, 0f, fillColor, 0f, Mathf.Max(1f, radius - 1.5f));
+            }
+        }
+
+        private void DrawGuideBoard(float w, float h)
+        {
+            if (controlsVisible) return;
+            string[] lines =
+            {
+                "!nhanrong : Nhận rồng miễn phí",
+                "!doirong : Đổi rồng (3 lượt <Lv.10)",
+                "!timrong : Tìm rồng của bạn",
+                "!pk <tên> : Tỷ thí (Khắc hệ x1.25)",
+                "Tim / Follow / Share : +SK & +EXP"
+            };
+
+            if (guideBoardTex != null)
+            {
+                float boxW = Mathf.Min(256f, w * 0.48f);
+                float boxH = boxW * (guideBoardTex.height / (float)guideBoardTex.width);
+                const float x = 8f;
+                const float y = 86f;
+                GUI.DrawTexture(new Rect(x, y, boxW, boxH), guideBoardTex, ScaleMode.ScaleToFit, true);
+
+                float[] rowCenters = { 0.3356f, 0.4795f, 0.6233f, 0.7683f, 0.9144f };
+                float rowH = boxH * 0.105f;
+                float textX = x + boxW * 0.135f;
+                float textW = boxW * 0.735f;
+                GUIStyle guideRowStyle = new(smallStyle) { fontSize = 10, alignment = TextAnchor.MiddleLeft, clipping = TextClipping.Clip, wordWrap = false };
+                guideRowStyle.normal.textColor = Color.white;
+
+                for (int i = 0; i < lines.Length; i++)
+                {
+                    float rowY = y + boxH * rowCenters[i] - rowH * 0.5f;
+                    GUI.Label(new Rect(textX, rowY, textW, rowH), lines[i], guideRowStyle);
+                }
+                return;
+            }
+
+            float fallbackW = Mathf.Min(256f, w * 0.48f);
+            const float fRowH = 17f;
+            float boxHFallback = 30f + lines.Length * fRowH + 6f;
+            const float fx = 10f;
+            const float fy = 86f;
+
+            GUI.Box(new Rect(fx, fy, fallbackW, boxHFallback), GUIContent.none, panelStyle);
+            GUI.color = new Color(1f, 0.85f, 0.25f);
+            GUI.Label(new Rect(fx + 10f, fy + 6f, fallbackW - 20f, 20f), "HƯỚNG DẪN CHƠI", labelStyle);
+            GUI.color = Color.white;
+
+            for (int i = 0; i < lines.Length; i++)
+            {
+                GUI.Label(new Rect(fx + 10f, fy + 28f + i * fRowH, fallbackW - 20f, fRowH), lines[i], controlSmallStyle);
+            }
+        }
+
+        private void DrawFeed(float w)
+        {
+            float feedW = Mathf.Min(236f, w * 0.45f);
+            float x = w - feedW - 8f;
+            float y = top5BoardBottomY + 8f;
+            for (int i = feed.Count - 1; i >= 0; i--)
+            {
+                GUIContent content = new(feed[i].Text);
+                float itemH = Mathf.Max(18f, feedStyle.CalcHeight(content, feedW));
+                GUI.color = feed[i].Color;
+                GUI.Label(new Rect(x, y, feedW, itemH), content, feedStyle);
+                y += itemH + 2f;
+            }
+            GUI.color = Color.white;
+        }
+
+        private void DrawControls(float w)
+        {
+            float boxW = Mathf.Min(360f, w - 28f);
+            float baseY = 110f;
+            GUI.Box(new Rect(14f, baseY, boxW, 250f), GUIContent.none, panelStyle);
+            GUI.Label(new Rect(26f, baseY + 8f, boxW - 24f, 22f), $"Trạng thái: {connectionStatus}", controlSmallStyle);
+
+            tiktokUsername = GUI.TextField(new Rect(26f, baseY + 34f, boxW - 135f, 30f), tiktokUsername, inputStyle);
+            if (GUI.Button(new Rect(boxW - 100f, baseY + 34f, 96f, 30f), "KẾT NỐI", buttonStyle))
+            {
+                PlayerPrefs.SetString("TikTokUsername", tiktokUsername);
+                client?.ConnectTikTok(tiktokUsername);
+            }
+
+            if (GUI.Button(new Rect(26f, baseY + 74f, 102f, 32f), "+1 Rồng", buttonStyle))
+            {
+                int idx = demoCounter++;
+                string id = $"demo-{idx}";
+                string nickname = DragonCatalog.GetDemoNickname(idx - 1);
+                dragonManager.HandleChat(new TikTokEvent { type = "chat", userId = id, uniqueId = id, nickname = nickname, comment = "!nhanrong" });
+            }
+            if (GUI.Button(new Rect(134f, baseY + 74f, 102f, 32f), "!doirong", buttonStyle))
+            {
+                DragonPlayerData d = dragonManager.GetRandomDragon();
+                if (d != null)
+                    dragonManager.HandleChat(new TikTokEvent { type = "chat", userId = d.userId, uniqueId = d.uniqueId, nickname = d.nickname, comment = "!doirong" });
+            }
+            if (GUI.Button(new Rect(242f, baseY + 74f, 102f, 32f), "PK Ngẫu Nhiên", buttonStyle))
+            {
+                dragonManager.TriggerDemoPk();
+            }
+
+            if (GUI.Button(new Rect(26f, baseY + 114f, 102f, 32f), "Quà 20 xu", buttonStyle))
+                SendDemoGift(20, "Hoa Hồng");
+            if (GUI.Button(new Rect(134f, baseY + 114f, 102f, 32f), "Đột Phá 50xu", buttonStyle))
+                SendDemoGift(50, "Đột Phá Đan");
+            if (GUI.Button(new Rect(242f, baseY + 114f, 102f, 32f), "VIP Food 100", buttonStyle))
+                SendDemoGift(100, "Thịt Rồng VIP");
+
+            if (GUI.Button(new Rect(26f, baseY + 154f, 102f, 32f), "!timrong", buttonStyle))
+            {
+                DragonPlayerData d = dragonManager.GetRandomDragon();
+                if (d != null)
+                {
+                    d.LastFindDragonAt = -999f;
+                    dragonManager.HandleChat(new TikTokEvent { type = "chat", userId = d.userId, uniqueId = d.uniqueId, nickname = d.nickname, comment = "!timrong" });
+                }
+            }
+            if (GUI.Button(new Rect(134f, baseY + 154f, 102f, 32f), "Tua -1 Phút SK", buttonStyle))
+                dragonManager.TickSkDecay();
+            if (GUI.Button(new Rect(242f, baseY + 154f, 102f, 32f), "Ẩn Menu (F1)", buttonStyle))
+                controlsVisible = false;
+
+            demoCountInput = GUI.TextField(new Rect(26f, baseY + 194f, 46f, 32f), demoCountInput, inputStyle);
+            if (GUI.Button(new Rect(76f, baseY + 194f, 118f, 32f), "+ Người Demo", buttonStyle))
+            {
+                int count = int.TryParse(demoCountInput, out int parsed) ? Mathf.Clamp(parsed, 1, 200) : 10;
+                demoCountInput = count.ToString();
+                demoCounter = dragonManager.SpawnDemoDragons(count, demoCounter);
+            }
+            if (GUI.Button(new Rect(200f, baseY + 194f, 144f, 32f), "Reset Game", buttonStyle))
+            {
+                dragonManager.ResetAllGame();
+                client?.ResetGame();
+                focusedDragon = null;
+                bannerText = string.Empty;
+                demoCounter = 1;
+                feed.Clear();
+            }
+        }
+
+        private void SendDemoGift(int diamonds, string giftName)
+        {
+            DragonPlayerData d = focusedDragon ?? dragonManager.GetRandomDragon();
+            if (d == null) return;
+            dragonManager.HandleGift(new TikTokEvent
+            {
+                type = "gift",
+                userId = d.userId,
+                uniqueId = d.uniqueId,
+                nickname = d.nickname,
+                giftName = giftName,
+                diamondCount = diamonds,
+                repeatCount = 1
+            });
+        }
+
+        private void EnsureStyles()
+        {
+            if (stylesReady) return;
+            stylesReady = true;
+
+            Texture2D bg = MakeTex(new Color(0.06f, 0.08f, 0.14f, 0.88f));
+            Texture2D btnBg = MakeTex(new Color(0.16f, 0.24f, 0.38f, 0.95f));
+            skBackTex = MakeTex(new Color(0.15f, 0.18f, 0.24f, 1f));
+            skFillTex = MakeTex(new Color(0.25f, 0.9f, 0.5f, 1f));
+            top5BoardTex = Resources.Load<Texture2D>("Banners/top5_board");
+            focusedCardTex = Resources.Load<Texture2D>("Banners/focused_dragon_card");
+            guideBoardTex = Resources.Load<Texture2D>("Banners/guide_board");
+            Font titleFont = DragonSpriteLibrary.GetGameFont();
+            Font infoFont = DragonSpriteLibrary.GetDragonInfoFont();
+
+            panelStyle = new GUIStyle(GUI.skin.box) { normal = { background = bg } };
+            bannerStyle = new GUIStyle(GUI.skin.box)
+            {
+                font = infoFont,
+                normal = { background = bg, textColor = Color.yellow },
+                alignment = TextAnchor.MiddleCenter,
+                fontStyle = FontStyle.Normal,
+                fontSize = 15,
+                clipping = TextClipping.Overflow,
+                wordWrap = true
+            };
+            titleStyle = new GUIStyle(GUI.skin.label) { font = titleFont, richText = false, fontSize = 42, fontStyle = FontStyle.Normal, alignment = TextAnchor.UpperCenter, clipping = TextClipping.Overflow, normal = { textColor = Color.white } };
+            labelStyle = new GUIStyle(GUI.skin.label) { font = infoFont, fontSize = 14, fontStyle = FontStyle.Normal, clipping = TextClipping.Overflow, normal = { textColor = Color.white } };
+            smallStyle = new GUIStyle(GUI.skin.label) { font = infoFont, fontSize = 13, clipping = TextClipping.Overflow, normal = { textColor = new Color(0.85f, 0.9f, 1f) } };
+            top5RowStyle = new GUIStyle(GUI.skin.label) { font = infoFont, fontSize = 10, alignment = TextAnchor.MiddleLeft, clipping = TextClipping.Clip, wordWrap = false, normal = { textColor = Color.white } };
+            feedStyle = new GUIStyle(GUI.skin.label) { font = infoFont, fontSize = 12, alignment = TextAnchor.UpperRight, wordWrap = true, clipping = TextClipping.Overflow, normal = { textColor = Color.white } };
+            controlSmallStyle = new GUIStyle(GUI.skin.label) { fontSize = 11, normal = { textColor = new Color(0.85f, 0.9f, 1f) } };
+            buttonStyle = new GUIStyle(GUI.skin.button) { fontSize = 11, fontStyle = FontStyle.Bold, normal = { background = btnBg, textColor = Color.white } };
+            inputStyle = new GUIStyle(GUI.skin.textField) { fontSize = 12 };
+        }
+
+        private static Texture2D MakeTex(Color color)
+        {
+            Texture2D tex = new(1, 1);
+            tex.SetPixel(0, 0, color);
+            tex.Apply();
+            return tex;
+        }
+
+        private struct FeedItem
+        {
+            public string Text;
+            public Color Color;
+            public float Time;
+        }
+    }
+}
+

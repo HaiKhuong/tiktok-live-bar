@@ -6,9 +6,11 @@ namespace TikTokLiveGame
     {
         private const int FloorLightingLayer = 8;
         private const float DjBoothHeightOffset = 0.85f;
+        private static readonly System.Collections.Generic.List<DiscoLight> discoLights = new();
 
         public static void Build()
         {
+            discoLights.Clear();
             RenderSettings.ambientLight = new Color(0.15f, 0.02f, 0.05f);
             RenderSettings.fog = false;
             RenderSettings.fogColor = new Color(0.04f, 0.005f, 0.01f);
@@ -33,7 +35,11 @@ namespace TikTokLiveGame
             // CreateArchitecturalBackdrop(); // Hide acoustic wall and panels
 
             Texture2D tex = new Texture2D(2, 2, TextureFormat.RGBA32, false);
-            string path = @"D:\TIKTOK_LIVE_BAR\LiveAssets\nenamphu.png";
+            string path = System.IO.Path.Combine(Application.dataPath, "../../LiveAssets/nenamphu.png");
+            if (!System.IO.File.Exists(path))
+                path = System.IO.Path.Combine(System.IO.Directory.GetCurrentDirectory(), "LiveAssets/nenamphu.png");
+            if (!System.IO.File.Exists(path))
+                path = @"D:\TIKTOK_LIVE_BAR\LiveAssets\nenamphu.png";
             if (System.IO.File.Exists(path))
             {
                 tex.LoadImage(System.IO.File.ReadAllBytes(path));
@@ -42,8 +48,8 @@ namespace TikTokLiveGame
                 tex.wrapMode = TextureWrapMode.Mirror;
                 tex.Apply();
             }
-            Shader bgShader = Shader.Find("Unlit/Texture");
-            if (bgShader == null) bgShader = Shader.Find("Sprites/Default");
+            Shader bgShader = Resources.Load<Shader>("Shaders/OpaqueBackdrop");
+            if (bgShader == null) bgShader = Shader.Find("Custom/OpaqueBackdrop") ?? Shader.Find("Unlit/Texture") ?? Shader.Find("Sprites/Default");
             Material bgMat = new Material(bgShader);
             bgMat.mainTexture = tex;
 
@@ -112,19 +118,8 @@ namespace TikTokLiveGame
             // CreateDjVideoScreen();
             CreateDjBooth();
             CreateDjPerformer();
-            // CreateArchitecturalAccentLights();
-            CreateCircularTrussRig();
-            // CreateLedBarRig();
-            CreateStrobes();
-            // CreateBackgroundQuad();
-            // CreateSmokeMachines();
 
-            // CreateSpeaker(-5.4f);
-            // CreateSpeaker(5.4f);
-
-            // CreateMirrorBall();
-
-            // Group club elements and push them further back to create a huge dance space
+            // Group stage/DJ elements and push them further back to create a huge dance space
             GameObject clubRoot = new GameObject("ClubRoot");
             foreach (GameObject go in Object.FindObjectsByType<GameObject>(FindObjectsSortMode.None))
             {
@@ -134,6 +129,30 @@ namespace TikTokLiveGame
                 }
             }
             clubRoot.transform.position = new Vector3(0, 0, -12f);
+
+            // 3D multi-color blinking disco cube floor under the dancers
+            GameObject discoFloor = new GameObject("DiscoDanceFloor");
+            discoFloor.AddComponent<DiscoFloorController>().BuildFloor();
+
+            // Left & right multi-column audio spectrum equalizers
+            GameObject sideEq = new GameObject("SideAudioEqualizers");
+            sideEq.AddComponent<SideEqualizerController>().BuildEqualizers();
+
+            // Overhead lighting rig stays above the active dance floor (in front of backdrop)
+            HashSetBeforeLights(out System.Collections.Generic.HashSet<GameObject> beforeLights);
+            CreateCircularTrussRig();
+            CreateLaserShow();
+            CreateLedBarRig();
+            CreateStrobes();
+            CreateMirrorBall();
+            GameObject lightRigRoot = new GameObject("OverheadLightRig");
+            foreach (GameObject go in Object.FindObjectsByType<GameObject>(FindObjectsSortMode.None))
+            {
+                if (go.transform.parent == null && go != lightRigRoot && !beforeLights.Contains(go))
+                {
+                    go.transform.SetParent(lightRigRoot.transform, true);
+                }
+            }
 
             new GameObject("Club Beat").AddComponent<ClubPulseController>();
 
@@ -390,6 +409,15 @@ namespace TikTokLiveGame
             CreateTubeBetween("Mirror Ball Cable", new Vector3(0f, 8.55f, -6.5f), new Vector3(0f, 9.4f, -6.5f), cable, 0.018f);
         }
 
+        private static void HashSetBeforeLights(out System.Collections.Generic.HashSet<GameObject> roots)
+        {
+            roots = new System.Collections.Generic.HashSet<GameObject>();
+            foreach (GameObject go in Object.FindObjectsByType<GameObject>(FindObjectsSortMode.None))
+            {
+                if (go.transform.parent == null) roots.Add(go);
+            }
+        }
+
         private static void CreateLaserShow()
         {
             Color[] colors =
@@ -397,6 +425,7 @@ namespace TikTokLiveGame
                 new(0.02f, 0.9f, 1f), new(1f, 0.03f, 0.55f), new(0.5f, 0.18f, 1f),
                 new(0.2f, 1f, 0.45f), new(1f, 0.18f, 0.08f)
             };
+            Material laserMat = GameMaterials.AdditiveBeam();
             for (int index = 0; index < 8; index++)
             {
                 Vector3 origin = new(Mathf.Lerp(-5.5f, 5.5f, index / 7f), 6.8f + (index % 2) * 0.35f, -8.3f);
@@ -404,13 +433,13 @@ namespace TikTokLiveGame
                 LineRenderer line = laser.AddComponent<LineRenderer>();
                 line.useWorldSpace = true;
                 line.positionCount = 2;
-                line.startWidth = 0.028f;
-                line.endWidth = 0.058f;
+                line.startWidth = 0.045f;
+                line.endWidth = 0.095f;
                 line.numCapVertices = 3;
-                line.sharedMaterial = GameMaterials.BackgroundSprite();
+                line.sharedMaterial = laserMat;
                 Color color = colors[index % colors.Length];
-                line.startColor = new Color(color.r, color.g, color.b, 0.44f);
-                line.endColor = new Color(color.r, color.g, color.b, 0.035f);
+                line.startColor = new Color(color.r, color.g, color.b, 0.85f);
+                line.endColor = new Color(color.r, color.g, color.b, 0.12f);
                 laser.AddComponent<ClubLaserBeam>().Initialize(line, origin, index * 0.73f);
             }
 
@@ -423,13 +452,13 @@ namespace TikTokLiveGame
                 LineRenderer line = laser.AddComponent<LineRenderer>();
                 line.useWorldSpace = true;
                 line.positionCount = 2;
-                line.startWidth = 0.016f;
-                line.endWidth = 0.035f;
+                line.startWidth = 0.03f;
+                line.endWidth = 0.065f;
                 line.numCapVertices = 2;
-                line.sharedMaterial = GameMaterials.BackgroundSprite();
+                line.sharedMaterial = laserMat;
                 Color color = colors[(fan + ray) % colors.Length];
-                line.startColor = new Color(color.r, color.g, color.b, 0.5f);
-                line.endColor = new Color(color.r, color.g, color.b, 0.025f);
+                line.startColor = new Color(color.r, color.g, color.b, 0.8f);
+                line.endColor = new Color(color.r, color.g, color.b, 0.08f);
                 laser.AddComponent<ClubLaserBeam>().Initialize(line, origin, fan * 1.9f + ray * 0.22f);
             }
         }
@@ -505,7 +534,7 @@ namespace TikTokLiveGame
                     2 => MovingHeadStyle.GoboStar,
                     _ => MovingHeadStyle.Beam
                 };
-                bool castsFloorLight = index % 3 == 0;
+                bool castsFloorLight = index % 2 == 0;
                 CreateMovingHead($"Moving Head Ring {index}", origin, beamColors[index % beamColors.Length], index * 0.82f, style, castsFloorLight);
             }
 
@@ -515,7 +544,7 @@ namespace TikTokLiveGame
                 Vector3 origin = RingPoint(3.2f, angle, -0.47f);
                 MovingHeadStyle style = index % 2 == 0 ? MovingHeadStyle.GoboDots : MovingHeadStyle.Beam;
                 Color color = beamColors[(index + 1) % beamColors.Length];
-                CreateMovingHead($"Moving Head Floor FX {index}", origin, color, index * 1.16f + 0.4f, style, false);
+                CreateMovingHead($"Moving Head Floor FX {index}", origin, color, index * 1.16f + 0.4f, style, index % 2 == 0);
             }
         }
 
@@ -539,30 +568,31 @@ namespace TikTokLiveGame
         {
             GameObject fixture = new(name);
             fixture.transform.position = origin;
-            Material metal = GameMaterials.Lit(new Color(0.025f, 0.028f, 0.035f), 0.72f, 0.48f, Color.black);
+            Material metal = GameMaterials.Lit(new Color(0.045f, 0.05f, 0.065f), 0.72f, 0.48f, new Color(0.008f, 0.01f, 0.015f));
             bool wash = style == MovingHeadStyle.Wash;
-            bool beam = style == MovingHeadStyle.Beam;
-            Material lens = GameMaterials.Lit(color * 0.18f, 0.12f, 0.82f, color * (wash ? 1.25f : beam ? 2.1f : 1.8f));
+            Material lens = GameMaterials.Club(Color.Lerp(color, Color.white, 0.35f), color);
 
             CreateFixturePart("Base", fixture.transform, PrimitiveType.Cylinder, new Vector3(0f, -0.12f, -0.08f), new Vector3(0.24f, 0.08f, 0.24f), metal);
             CreateFixturePart("Yoke Left", fixture.transform, PrimitiveType.Cube, new Vector3(-0.19f, 0f, 0.02f), new Vector3(0.055f, 0.34f, 0.085f), metal);
             CreateFixturePart("Yoke Right", fixture.transform, PrimitiveType.Cube, new Vector3(0.19f, 0f, 0.02f), new Vector3(0.055f, 0.34f, 0.085f), metal);
             CreateFixturePart("Lamp Body", fixture.transform, PrimitiveType.Cylinder, new Vector3(0f, 0.08f, 0.08f), new Vector3(0.2f, 0.22f, 0.2f), metal, new Vector3(90f, 0f, 0f));
-            CreateFixturePart("Lens", fixture.transform, PrimitiveType.Sphere, new Vector3(0f, 0.08f, 0.29f), wash ? new Vector3(0.16f, 0.16f, 0.055f) : new Vector3(0.125f, 0.125f, 0.045f), lens);
+            CreateFixturePart("Lens", fixture.transform, PrimitiveType.Sphere, new Vector3(0f, 0.08f, 0.31f), wash ? new Vector3(0.18f, 0.18f, 0.065f) : new Vector3(0.15f, 0.15f, 0.055f), lens);
             MovingHeadFixture head = fixture.AddComponent<MovingHeadFixture>();
             head.Initialize(origin, color, phase, style, castsLight);
             if (castsLight) head.GetComponent<Light>().cullingMask = -1;
         }
 
-        private static void CreateFixturePart(string name, Transform parent, PrimitiveType type, Vector3 localPosition, Vector3 localScale, Material material, Vector3 localEuler = default)
+        private static GameObject CreateFixturePart(string name, Transform parent, PrimitiveType type, Vector3 localPosition, Vector3 localScale, Material material, Vector3 localEuler = default)
         {
             GameObject part = GameObject.CreatePrimitive(type);
             part.name = name;
+            Object.Destroy(part.GetComponent<Collider>());
             part.transform.SetParent(parent, false);
             part.transform.localPosition = localPosition;
             part.transform.localEulerAngles = localEuler;
             part.transform.localScale = localScale;
             part.GetComponent<Renderer>().sharedMaterial = material;
+            return part;
         }
 
         private static void CreateLedBarRig()
@@ -570,19 +600,19 @@ namespace TikTokLiveGame
             Material housing = GameMaterials.Lit(new Color(0.018f, 0.02f, 0.028f), 0.78f, 0.42f, Color.black);
             for (int index = 0; index < 8; index++)
             {
-                Color glow = index % 2 == 0 ? new Color(0.04f, 0.62f, 1f) : new Color(0.52f, 0.14f, 0.92f);
+                Color glow = index % 2 == 0 ? new Color(0.04f, 0.75f, 1f) : new Color(0.72f, 0.18f, 1f);
                 float x = Mathf.Lerp(-5.8f, 5.8f, index / 7f);
                 float z = -6.35f + Mathf.Sin(index * 0.78f) * 0.8f;
                 CreateLitBox($"LED Batten Housing {index}", new Vector3(x, 7.58f, z), new Vector3(0.15f, 0.11f, 1.15f), housing);
-                CreateBox($"LED Batten Diffuser {index}", new Vector3(x, 7.515f, z), new Vector3(0.08f, 0.025f, 1.02f), glow * 0.04f, glow * 0.36f);
+                CreateBox($"LED Batten Diffuser {index}", new Vector3(x, 7.505f, z), new Vector3(0.1f, 0.035f, 1.06f), glow * 0.45f, glow * 0.95f);
             }
             for (int side = -1; side <= 1; side += 2)
             for (int index = 0; index < 4; index++)
             {
-                Color glow = index % 2 == 0 ? new Color(0.04f, 0.62f, 1f) : new Color(0.52f, 0.14f, 0.92f);
+                Color glow = index % 2 == 0 ? new Color(0.04f, 0.75f, 1f) : new Color(0.72f, 0.18f, 1f);
                 float y = 2.2f + index * 1.25f;
                 CreateLitBox($"Wall Strip Housing {side}-{index}", new Vector3(side * 6.72f, y, -6.3f), new Vector3(0.12f, 0.92f, 0.18f), housing);
-                CreateBox($"Wall Strip Diffuser {side}-{index}", new Vector3(side * 6.64f, y, -6.2f), new Vector3(0.025f, 0.78f, 0.06f), glow * 0.04f, glow * 0.3f);
+                CreateBox($"Wall Strip Diffuser {side}-{index}", new Vector3(side * 6.64f, y, -6.2f), new Vector3(0.035f, 0.8f, 0.07f), glow * 0.45f, glow * 0.9f);
             }
         }
 
@@ -597,7 +627,7 @@ namespace TikTokLiveGame
                 GameObject strobeObject = new($"Strobe Light {index}");
                 strobeObject.transform.position = new Vector3(x, index is 1 or 2 ? 7.15f : 6.3f, index is 1 or 2 ? -4.15f : -5.2f);
                 CreateFixturePart("Strobe Housing", strobeObject.transform, PrimitiveType.Cube, Vector3.zero, new Vector3(0.58f, 0.24f, 0.28f), housing);
-                CreateFixturePart("Strobe Lens", strobeObject.transform, PrimitiveType.Cube, new Vector3(0f, 0f, 0.16f), new Vector3(0.46f, 0.14f, 0.045f), lens);
+                GameObject strobeLens = CreateFixturePart("Strobe Lens", strobeObject.transform, PrimitiveType.Cube, new Vector3(0f, 0f, 0.16f), new Vector3(0.46f, 0.14f, 0.045f), lens);
                 Light strobe = strobeObject.AddComponent<Light>();
                 strobe.type = LightType.Spot;
                 strobe.color = Color.white;
@@ -606,7 +636,7 @@ namespace TikTokLiveGame
                 strobe.intensity = 0f;
                 strobe.cullingMask = ~(1 << FloorLightingLayer);
                 strobeObject.transform.LookAt(new Vector3(x * 0.3f, 0.7f, 0.8f));
-                strobeObject.AddComponent<ClubStrobeLight>().Initialize(strobe, index * 0.055f);
+                strobeObject.AddComponent<ClubStrobeLight>().Initialize(strobe, index * 0.055f, strobeLens.GetComponent<Renderer>());
             }
         }
 

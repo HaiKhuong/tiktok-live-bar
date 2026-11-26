@@ -24,9 +24,19 @@ UnityProject/Assets/AssetStoreTools/
 
 # ── Compiled Build output ────────────────────
 Build/
+BuildDragon/
 
 # ── Build logs ───────────────────────────────
 build_log.txt
+build_dragon_log.txt
+
+# ── Dragon Unity (Library, cache, build) ─────
+DragonUnityProject/Library/
+DragonUnityProject/Temp/
+DragonUnityProject/Logs/
+DragonUnityProject/UserSettings/
+DragonUnityProject/MemoryCaptures/
+DragonUnityProject/obj/
 
 # ── Media lớn (người dùng tự thêm) ──────────
 DJ_MUSIC/*.mp3

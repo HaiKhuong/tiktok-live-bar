@@ -9,6 +9,8 @@ namespace TikTokLiveGame
         private static Material litTemplate;
         private static Material spriteTemplate;
         private static Material circularAvatarTemplate;
+        private static Material additiveBeamMaterial;
+        private static Material additiveGlowTemplate;
 
         public static Material Club(Color color, Color emission)
         {
@@ -57,6 +59,44 @@ namespace TikTokLiveGame
             material.SetFloat("_ZTest", (float)CompareFunction.Always);
             material.renderQueue = 3210;
             return material;
+        }
+
+        public static Material AdditiveBeam()
+        {
+            if (additiveBeamMaterial == null)
+            {
+                spriteTemplate ??= Resources.Load<Material>("Materials/CharacterSprite");
+                additiveBeamMaterial = new Material(spriteTemplate)
+                {
+                    name = "Additive Light Beam",
+                    renderQueue = 3100
+                };
+                additiveBeamMaterial.SetFloat("_ZTest", (float)CompareFunction.LessEqual);
+                additiveBeamMaterial.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+                additiveBeamMaterial.SetFloat("_DstBlend", (float)BlendMode.One);
+            }
+            return additiveBeamMaterial;
+        }
+
+        public static Material AdditiveSoftGlow(Color color)
+        {
+            if (additiveGlowTemplate == null)
+            {
+                Shader shader = Resources.Load<Shader>("Shaders/SimpleParticle");
+                if (shader == null) shader = Shader.Find("Custom/SimpleParticle") ?? Shader.Find("Sprites/Default");
+                additiveGlowTemplate = new Material(shader)
+                {
+                    name = "Additive Soft Glow Template",
+                    renderQueue = 3110
+                };
+                if (additiveGlowTemplate.HasProperty("_SrcBlend"))
+                    additiveGlowTemplate.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+                if (additiveGlowTemplate.HasProperty("_DstBlend"))
+                    additiveGlowTemplate.SetFloat("_DstBlend", (float)BlendMode.One);
+            }
+            Material mat = new(additiveGlowTemplate);
+            mat.SetColor("_Color", color);
+            return mat;
         }
     }
 }

@@ -17,6 +17,12 @@ if not defined PROJECT_VERSION (
 
 set "UNITY_EXE=C:\Program Files\Unity\Hub\Editor\%PROJECT_VERSION%\Editor\Unity.exe"
 if not exist "%UNITY_EXE%" (
+    set "UNITY_EXE=C:\Program Files\Unity %PROJECT_VERSION%\Editor\Unity.exe"
+)
+if not exist "%UNITY_EXE%" if exist "%APPDATA%\UnityHub\editors-v2.json" (
+    for /f "usebackq delims=" %%u in (`powershell -NoProfile -Command "$j = Get-Content '%APPDATA%\UnityHub\editors-v2.json' -Raw | ConvertFrom-Json; $m = $j.data | Where-Object { $_.version -eq '%PROJECT_VERSION%' } | Select-Object -First 1; if ($m -and $m.location) { $m.location[0] }"`) do set "UNITY_EXE=%%u"
+)
+if not exist "%UNITY_EXE%" (
     echo [LOI] Chua cai dung Unity %PROJECT_VERSION%.
     echo Hay cai phien ban nay bang Unity Hub roi chay lai build.bat.
     goto :failed

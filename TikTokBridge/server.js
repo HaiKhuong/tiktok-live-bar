@@ -458,11 +458,14 @@ function stopDemo() {
     demoTimeouts.clear();
 }
 
+const { getDemoNickname } = require('./src/demoNames');
+
 function mockUser(index, manualName = null) {
+    const nickname = manualName ? manualName : getDemoNickname(index);
     return {
         userId: manualName ? manualName : `demo-${index}`,
-        uniqueId: manualName ? manualName : `dancer_${index}`,
-        nickname: manualName ? manualName : `Dancer ${index}`,
+        uniqueId: manualName ? manualName : `demo_${index}`,
+        nickname,
         avatar: ''
     };
 }
