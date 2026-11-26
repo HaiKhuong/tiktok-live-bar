@@ -18,6 +18,10 @@ namespace TikTokLiveGame
         private float dragonSpanY = 4f;
         private Transform followTarget;
         private Vector3 followOffset;
+        private Vector3 basePos;
+        private float shakeUntil;
+        private float shakeDuration = 0.01f;
+        private float shakeAmplitude;
 
         private const float DefaultOrthoSize = 8.2f;
         private const float WideRestOrthoSize = 16.5f;
@@ -38,7 +42,19 @@ namespace TikTokLiveGame
             worldBounds = bounds;
             targetPos = new Vector3(0f, 0f, -10f);
             transform.position = targetPos;
+            basePos = targetPos;
             nextWideRestAt = Time.unscaledTime + 20f;
+        }
+
+        /// <summary>Adds a short screen shake (strongest active shake wins).</summary>
+        public void Shake(float amplitude, float duration)
+        {
+            float now = Time.unscaledTime;
+            float remaining = now < shakeUntil ? shakeAmplitude * ((shakeUntil - now) / Mathf.Max(0.01f, shakeDuration)) : 0f;
+            if (amplitude < remaining) return;
+            shakeAmplitude = Mathf.Min(amplitude, 0.8f);
+            shakeDuration = Mathf.Max(0.05f, duration);
+            shakeUntil = now + shakeDuration;
         }
 
         public void FocusOn(Vector3 worldPos, float durationSeconds = 3.5f, float orthoSize = FocusOrthoSize)
@@ -58,7 +74,7 @@ namespace TikTokLiveGame
 
         private void ApplyFocusPosition(Vector3 worldPos, float durationSeconds, float orthoSize)
         {
-            focusUntil = Time.unscaledTime + Mathf.Clamp(durationSeconds, 1.5f, 15f);
+            focusUntil = Time.unscaledTime + Mathf.Clamp(durationSeconds, 1.5f, 30f);
             float verticalOffset = orthoSize * FocusVerticalOffsetRatio;
             targetPos = new Vector3(worldPos.x, worldPos.y + verticalOffset, -10f);
             targetOrthoSize = orthoSize;
@@ -70,6 +86,20 @@ namespace TikTokLiveGame
             float dist = Vector2.Distance(a, b);
             float size = Mathf.Clamp(dist * 0.55f + 2.8f, 4.5f, 10.5f);
             FocusOn(mid, durationSeconds, size);
+        }
+
+        public void ReleaseFocus()
+        {
+            focusUntil = 0f;
+            followTarget = null;
+            followOffset = Vector3.zero;
+        }
+
+        public void ClearFocus()
+        {
+            focusUntil = 0f;
+            followTarget = null;
+            followOffset = Vector3.zero;
         }
 
         public void SetRoamTarget(Vector3 pos)
@@ -138,7 +168,17 @@ namespace TikTokLiveGame
             float clampedX = minX <= maxX ? Mathf.Clamp(targetPos.x, minX, maxX) : 0f;
             float clampedY = minY <= maxY ? Mathf.Clamp(targetPos.y, minY, maxY) : 0f;
             Vector3 desired = new(clampedX, clampedY, -10f);
-            transform.position = Vector3.Lerp(transform.position, desired, Time.deltaTime * 3.8f);
+            basePos = Vector3.Lerp(basePos, desired, Time.deltaTime * 3.8f);
+
+            Vector3 shake = Vector3.zero;
+            float now = Time.unscaledTime;
+            if (now < shakeUntil)
+            {
+                float k = (shakeUntil - now) / shakeDuration;
+                Vector2 r = Random.insideUnitCircle * (shakeAmplitude * k);
+                shake = new Vector3(r.x, r.y, 0f);
+            }
+            transform.position = basePos + shake;
         }
     }
 }

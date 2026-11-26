@@ -239,6 +239,12 @@ namespace TikTokLiveGame
             return Mathf.Max(100, (int)Math.Round(baseCurve * tierMult));
         }
 
+        /// <summary>Boss mode skill cooldown: Lv.1 = 5.0s, Lv.2 = 4.9s, Lv.3 = 4.8s... (min 1.5s).</summary>
+        public static float GetBossSkillCooldown(int level)
+        {
+            return Mathf.Max(1.5f, 5.0f - Mathf.Max(0, level - 1) * 0.1f);
+        }
+
         public static bool ApplyExp(DragonPlayerData d, int gainedExp, out bool leveledUp, out bool hitCap)
         {
             leveledUp = false;

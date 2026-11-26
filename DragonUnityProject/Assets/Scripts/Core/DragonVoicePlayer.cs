@@ -30,6 +30,10 @@ namespace TikTokLiveGame
 
         private AudioSource audioSource;
         private bool isSpeaking;
+        private float lastVoiceEndedAt;
+
+        public bool IsBusy => isSpeaking || priorityQueue.Count > 0 || normalQueue.Count > 0 || lowQueue.Count > 0;
+        public float IdleSeconds => IsBusy ? 0f : Mathf.Max(0f, Time.unscaledTime - lastVoiceEndedAt);
 
         private void Awake()
         {
@@ -37,6 +41,7 @@ namespace TikTokLiveGame
             audioSource = GetComponent<AudioSource>();
             audioSource.playOnAwake = false;
             audioSource.spatialBlend = 0f;
+            lastVoiceEndedAt = Time.unscaledTime;
             diskCacheDir = Path.Combine(Application.persistentDataPath, "voice_cache");
         }
 
@@ -139,8 +144,10 @@ namespace TikTokLiveGame
                     float endWait = Time.unscaledTime + (clip.length / VoiceSpeed) + 0.35f;
                     while (audioSource.isPlaying && Time.unscaledTime < endWait)
                         yield return null;
+                    lastVoiceEndedAt = Time.unscaledTime;
                 }
             }
+            lastVoiceEndedAt = Time.unscaledTime;
             isSpeaking = false;
         }
 

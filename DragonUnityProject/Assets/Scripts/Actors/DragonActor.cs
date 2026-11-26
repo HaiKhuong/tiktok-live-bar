@@ -35,6 +35,9 @@ namespace TikTokLiveGame
         private SpriteRenderer pkHpBack;
         private SpriteRenderer pkHpFill;
         private TextMesh pkMultLabel;
+        private SpriteRenderer bossRageBack;
+        private SpriteRenderer bossRageFill;
+        private TextMesh bossRageLabel;
         private bool isDimmed;
         private bool isFocusedOrder;
 
@@ -53,7 +56,40 @@ namespace TikTokLiveGame
         private Vector3 pkOverridePos;
         private bool pkOverrideFaceRight;
         private float victoryScaleMult = 1f;
+        private bool isWorldBoss;
+        private Vector3 bossAnchorPos;
+        private float nextBossTurnAt;
+        private float bossTurnPopStartAt = -10f;
+        private Vector3? bossLookTarget;
+        private int lastShownCdTenths = -1;
         private string loadedSpriteKey;
+
+        // PK combat animation state (applied as a local offset on visualRoot)
+        private float dashStartAt = -10f;
+        private float dashDuration = 0.6f;
+        private Vector3 dashOffsetTarget;
+        private float nextAfterimageAt;
+        private Vector3 knockOffset;
+        private float hitFlashUntil;
+        private Color hitFlashColor = Color.white;
+        private Color hitFlashBaseColor = Color.white;
+        private bool hitFlashing;
+
+        public float VisualScale => visualRoot != null ? visualRoot.localScale.x : 1.2f;
+        public Vector3 VisualCenter =>
+            (visualRoot != null ? visualRoot.position : transform.position) + new Vector3(0f, VisualScale * 0.42f, 0f);
+        public bool FacingRight => dragonRenderer != null && dragonRenderer.flipX;
+        public bool IsWorldBoss => isWorldBoss;
+
+        /// <summary>Random point spread over the dragon body (wide spread on the giant World Boss).</summary>
+        public Vector3 GetRandomHitPoint()
+        {
+            float s = VisualScale;
+            Vector2 r = Random.insideUnitCircle;
+            if (isWorldBoss)
+                return VisualCenter + new Vector3(r.x * s * 0.36f, r.y * s * 0.28f, 0f);
+            return VisualCenter + new Vector3(r.x * s * 0.14f, r.y * s * 0.12f, 0f);
+        }
 
         public void Initialize(DragonPlayerData data, Vector3 homePos, Rect bounds)
         {
@@ -277,8 +313,9 @@ namespace TikTokLiveGame
             }
             if (auraRenderer != null)
             {
+                auraRenderer.gameObject.SetActive(!isWorldBoss);
                 Color c = auraRenderer.color;
-                c.a = dimmed ? 0.05f : 0.4f;
+                c.a = isWorldBoss ? 0f : (dimmed ? 0.05f : 0.4f);
                 auraRenderer.color = c;
             }
             if (skBarBack != null) skBarBack.gameObject.SetActive(!dimmed);
@@ -299,7 +336,7 @@ namespace TikTokLiveGame
 
         private void UpdateTopGlowVisual()
         {
-            bool show = topRank is >= 1 and <= 3 && !isDimmed;
+            bool show = !isWorldBoss && topRank is >= 1 and <= 3 && !isDimmed;
             if (topGlowRing != null) topGlowRing.gameObject.SetActive(show);
             if (topGlowBack != null) topGlowBack.gameObject.SetActive(show);
             if (topPulseRings != null)
@@ -408,6 +445,13 @@ namespace TikTokLiveGame
                 MeshRenderer mr = pkMultLabel.GetComponent<MeshRenderer>();
                 if (mr != null) mr.sortingOrder = 20 + boost;
             }
+            if (bossRageBack != null) bossRageBack.sortingOrder = 19 + boost;
+            if (bossRageFill != null) bossRageFill.sortingOrder = 20 + boost;
+            if (bossRageLabel != null)
+            {
+                MeshRenderer mr = bossRageLabel.GetComponent<MeshRenderer>();
+                if (mr != null) mr.sortingOrder = 20 + boost;
+            }
         }
 
         public void SetActorVisible(bool visible)
@@ -454,7 +498,9 @@ namespace TikTokLiveGame
                 DragonEvolutionStage.CuLong => 0.50f,
                 _ => 0f
             };
-            float levelScale = (1.2f + Mathf.Min(Mathf.Max(0, Data.level - 1), 40) * 0.06f + stageBonus) * victoryScaleMult;
+            float levelScale = isWorldBoss
+                ? victoryScaleMult
+                : (1.2f + Mathf.Min(Mathf.Max(0, Data.level - 1), 40) * 0.06f + stageBonus) * victoryScaleMult;
             visualRoot.localScale = Vector3.one * levelScale;
 
             float topOfDragonY = levelScale * 1.02f;
@@ -462,7 +508,9 @@ namespace TikTokLiveGame
             if (pkHudObj != null)
             {
                 pkHudObj.transform.localPosition = new Vector3(0f, feetBottomY, 0f);
-                float hudScale = Mathf.Clamp(0.95f + (levelScale - 1.2f) * 0.25f, 0.95f, 1.55f);
+                float hudScale = isWorldBoss
+                    ? 2.35f
+                    : Mathf.Clamp(0.95f + (levelScale - 1.2f) * 0.25f, 0.95f, 1.55f);
                 pkHudObj.transform.localScale = Vector3.one * hudScale;
             }
             avatarRenderer.transform.localPosition = new Vector3(-0.95f, topOfDragonY + 0.50f, 0f);
@@ -481,11 +529,18 @@ namespace TikTokLiveGame
                 ? Color.Lerp(species.BodyTint, Color.gray, 0.6f)
                 : species.BodyTint;
 
-            float auraSize = stage == DragonEvolutionStage.AuLong ? 1.8f : stage == DragonEvolutionStage.ThieuLong ? 2.4f : 3.0f;
-            if (skState >= SkState.Excited) auraSize *= 1.25f;
-            auraRenderer.transform.localScale = Vector3.one * auraSize;
-            auraRenderer.color = new Color(species.AuraColor.r, species.AuraColor.g, species.AuraColor.b,
-                skState == SkState.Exhausted ? 0.1f : skState >= SkState.Frenzied ? 0.65f : 0.35f);
+            if (auraRenderer != null)
+            {
+                auraRenderer.gameObject.SetActive(!isWorldBoss);
+                if (!isWorldBoss)
+                {
+                    float auraSize = stage == DragonEvolutionStage.AuLong ? 1.8f : stage == DragonEvolutionStage.ThieuLong ? 2.4f : 3.0f;
+                    if (skState >= SkState.Excited) auraSize *= 1.25f;
+                    auraRenderer.transform.localScale = Vector3.one * auraSize;
+                    auraRenderer.color = new Color(species.AuraColor.r, species.AuraColor.g, species.AuraColor.b,
+                        skState == SkState.Exhausted ? 0.1f : skState >= SkState.Frenzied ? 0.65f : 0.35f);
+                }
+            }
 
             flipbook.SetPlaybackSpeed(skState switch
             {
@@ -500,6 +555,18 @@ namespace TikTokLiveGame
             string elHex = ColorUtility.ToHtmlStringRGB(Color.Lerp(species.AuraColor, Color.white, 0.25f));
             string rawOwner = string.IsNullOrWhiteSpace(Data.nickname) ? Data.uniqueId : Data.nickname;
             string owner = DragonNameFilter.MaskBanned(rawOwner);
+            if (isWorldBoss)
+            {
+                flipbook.SetPlaybackSpeed(0.7f);
+                nameLabel.characterSize = 0.085f;
+                statsLabel.characterSize = 0.068f;
+                nameLabel.text = $"<color=#FF4D4D>★ {owner} ★</color>";
+                statsLabel.text = $"<color=#FFD700>[BOSS THẾ GIỚI • {elName}]</color>";
+                if (skBarBack != null) skBarBack.gameObject.SetActive(false);
+                if (expBarBack != null) expBarBack.gameObject.SetActive(false);
+                if (hungryBubbleObj != null) hungryBubbleObj.SetActive(false);
+                return;
+            }
             nameLabel.text = $"<color=#FFFFFF>{owner}</color> <color=#FFD700>Lv.{Data.level}</color>";
 
             int maxHp = DragonCatalog.GetMaxHp(Data);
@@ -549,13 +616,45 @@ namespace TikTokLiveGame
             burstUntil = Time.time + 1.4f;
         }
 
+        public void PlayLikeFeedback(int gainSk, int gainExp)
+        {
+            ShowFloatingText($"<color=#FF6B9D>+{gainSk} SK</color>  <color=#5CE6FF>+{gainExp} EXP</color>", Color.white, 2.0f);
+            burstUntil = Mathf.Max(burstUntil, Time.time + 0.65f);
+
+            if (isDimmed || (visualRoot != null && !visualRoot.gameObject.activeSelf)) return;
+            Sprite heartSpr = DragonSpriteLibrary.GetHeartIconSprite();
+            if (heartSpr == null) return;
+
+            float s = VisualScale;
+            int baseOrder = dragonRenderer != null ? dragonRenderer.sortingOrder + 4 : 25;
+            for (int i = 0; i < 3; i++)
+            {
+                GameObject go = new("LikeHeart");
+                go.transform.position = transform.position + new Vector3(Random.Range(-0.55f, 0.55f) * s, Random.Range(0.25f, 0.75f) * s, -0.05f);
+                SpriteRenderer sr = go.AddComponent<SpriteRenderer>();
+                sr.sprite = heartSpr;
+                sr.sortingOrder = baseOrder;
+                float sz = Random.Range(0.26f, 0.38f) * Mathf.Clamp(s * 0.65f, 0.85f, 1.5f);
+                PkVfxFader f = go.AddComponent<PkVfxFader>();
+                f.Sr = sr;
+                f.Life = Random.Range(0.85f, 1.15f);
+                f.Delay = i * 0.08f;
+                f.StartColor = Color.white;
+                f.StartScale = Vector3.one * (sz * 0.65f);
+                f.EndScale = Vector3.one * (sz * 1.15f);
+                f.Velocity = new Vector3(Random.Range(-0.35f, 0.35f), Random.Range(1.2f, 1.85f), 0f);
+                f.FadeInFraction = 0.15f;
+                f.Apply();
+            }
+        }
+
         public void PlayEvolutionVfx()
         {
             freezeMoveUntil = Time.time + 4.0f;
             StartCoroutine(EvolutionRoutine());
         }
 
-        private static void GetElementVfxColors(DragonElement el, out Color primary, out Color secondary)
+        internal static void GetElementVfxColors(DragonElement el, out Color primary, out Color secondary)
         {
             switch (el)
             {
@@ -740,6 +839,154 @@ namespace TikTokLiveGame
             RefreshVisuals();
         }
 
+        public void ConfigureAsWorldBoss(Vector3 centerPos, float bossScale = 8.0f)
+        {
+            isWorldBoss = true;
+            bossAnchorPos = centerPos;
+            nextBossTurnAt = Time.time + Random.Range(2.2f, 3.8f);
+            victoryScaleMult = bossScale;
+            HomePosition = centerPos;
+            transform.position = centerPos;
+            EnsureBossRageHud();
+            SetPkArenaPose(centerPos, false, 99999f);
+            SetFocusedOrder(true);
+            SetTopRank(0);
+            UpdateTopGlowVisual();
+            RefreshVisuals();
+        }
+
+        private void EnsureBossRageHud()
+        {
+            if (pkHudObj == null || bossRageBack != null) return;
+
+            GameObject rBackObj = new("BossRageBack");
+            rBackObj.transform.SetParent(pkHudObj.transform, false);
+            rBackObj.transform.localPosition = new Vector3(0f, -0.20f, 0f);
+            rBackObj.transform.localScale = new Vector3(1.85f, 0.11f, 1f);
+            bossRageBack = rBackObj.AddComponent<SpriteRenderer>();
+            bossRageBack.sprite = DragonSpriteLibrary.GetWhiteSquare();
+            bossRageBack.color = new Color(0.08f, 0.05f, 0.14f, 0.94f);
+            bossRageBack.sortingOrder = 19;
+
+            GameObject rFillObj = new("BossRageFill");
+            rFillObj.transform.SetParent(rBackObj.transform, false);
+            rFillObj.transform.localPosition = new Vector3(0f, 0f, -0.01f);
+            bossRageFill = rFillObj.AddComponent<SpriteRenderer>();
+            bossRageFill.sprite = DragonSpriteLibrary.GetWhiteSquare();
+            bossRageFill.color = new Color(1f, 0.55f, 0.12f);
+            bossRageFill.sortingOrder = 20;
+
+            bossRageLabel = CreateText("BossRageLabel", new Vector3(0.92f, 0.12f, -0.01f), 34, new Color(1f, 0.62f, 0.22f), 20, true, 0.044f);
+            bossRageLabel.transform.SetParent(pkHudObj.transform, false);
+            bossRageLabel.transform.localPosition = new Vector3(0.92f, 0.12f, -0.01f);
+            bossRageLabel.anchor = TextAnchor.LowerRight;
+            bossRageLabel.alignment = TextAlignment.Right;
+        }
+
+        public void BossTurnToward(Vector3 worldPos)
+        {
+            if (!isWorldBoss) return;
+            if (Time.time - bossTurnPopStartAt < 1.35f) return;
+            ApplyBossTurn(worldPos.x >= bossAnchorPos.x, allowLunge: true);
+            nextBossTurnAt = Time.time + Random.Range(2.8f, 4.6f);
+        }
+
+        private void ApplyBossTurn(bool faceRight, bool allowLunge)
+        {
+            bool changedSide = pkOverrideFaceRight != faceRight;
+            pkOverrideFaceRight = faceRight;
+            float stepX = (faceRight ? 1f : -1f) * Random.Range(0.55f, 1.35f);
+            float stepY = Random.Range(-0.45f, 0.45f);
+            pkOverridePos = bossAnchorPos + new Vector3(stepX, stepY, 0f);
+            if (changedSide)
+                bossTurnPopStartAt = Time.time;
+
+            if (allowLunge && Random.value < 0.42f)
+            {
+                dashStartAt = Time.time;
+                dashDuration = 0.54f;
+                dashOffsetTarget = new Vector3((faceRight ? 1f : -1f) * Random.Range(0.85f, 1.35f), Random.Range(-0.22f, 0.22f), 0f);
+            }
+        }
+
+        public void SetBossLookTarget(Vector3? targetWorldPos)
+        {
+            bossLookTarget = targetWorldPos;
+            if (targetWorldPos.HasValue)
+                FaceWorldPoint(targetWorldPos.Value);
+        }
+
+        public void FaceWorldPoint(Vector3 targetWorldPos)
+        {
+            if (dragonRenderer == null) return;
+            float dx = targetWorldPos.x - transform.position.x;
+            if (Mathf.Abs(dx) > 0.05f)
+                dragonRenderer.flipX = dx > 0f;
+        }
+
+        public void UpdateBossSkillCooldownHud(bool active, float remainingSec = 0f, float totalCdSec = 5f)
+        {
+            if (pkHudObj == null) return;
+            pkHudObj.SetActive(active);
+            if (!active)
+            {
+                lastShownCdTenths = -1;
+                return;
+            }
+
+            float readyRatio = totalCdSec > 0.05f ? Mathf.Clamp01(1f - remainingSec / totalCdSec) : 1f;
+            if (pkHpFill != null)
+            {
+                pkHpFill.transform.localScale = new Vector3(Mathf.Max(0.02f, readyRatio), 1f, 1f);
+                pkHpFill.transform.localPosition = new Vector3((readyRatio - 1f) * 0.5f, 0f, -0.01f);
+                pkHpFill.color = readyRatio >= 0.98f
+                    ? new Color(1f, 0.88f, 0.25f)
+                    : new Color(0.22f, 0.82f, 1f);
+            }
+            if (pkMultLabel != null)
+            {
+                int tenths = Mathf.Max(0, Mathf.CeilToInt(remainingSec * 10f));
+                if (tenths != lastShownCdTenths)
+                {
+                    lastShownCdTenths = tenths;
+                    pkMultLabel.text = tenths <= 0 ? "RA CHIÊU!" : $"{tenths * 0.1f:0.0}s";
+                    pkMultLabel.color = tenths <= 5 ? new Color(1f, 0.90f, 0.30f) : new Color(0.75f, 0.95f, 1f);
+                }
+            }
+        }
+
+        public void UpdateBossHudHp(long curHp, long maxHp, float ragePct = 0f, bool rageFlashing = false)
+        {
+            if (pkHudObj == null) return;
+            pkHudObj.SetActive(true);
+            float pct = maxHp > 0 ? Mathf.Clamp01((float)((double)curHp / maxHp)) : 0f;
+            if (pkHpFill != null)
+            {
+                pkHpFill.transform.localScale = new Vector3(Mathf.Max(0.001f, pct), 1f, 1f);
+                pkHpFill.transform.localPosition = new Vector3((pct - 1f) * 0.5f, 0f, -0.01f);
+                pkHpFill.color = Color.Lerp(new Color(1f, 0.18f, 0.18f), new Color(1f, 0.55f, 0.12f), pct);
+            }
+            if (pkMultLabel != null)
+            {
+                pkMultLabel.text = $"HP {curHp:N0}";
+                pkMultLabel.color = new Color(1f, 0.90f, 0.35f);
+            }
+            if (bossRageFill != null)
+            {
+                float rRatio = rageFlashing ? 1f : Mathf.Clamp01(ragePct);
+                bossRageFill.transform.localScale = new Vector3(Mathf.Max(0.005f, rRatio), 1f, 1f);
+                bossRageFill.transform.localPosition = new Vector3((rRatio - 1f) * 0.5f, 0f, -0.01f);
+                bossRageFill.color = rageFlashing
+                    ? Color.Lerp(new Color(1f, 0.22f, 0.12f), new Color(1f, 0.92f, 0.25f), Mathf.PingPong(Time.unscaledTime * 10f, 1f))
+                    : Color.Lerp(new Color(0.85f, 0.32f, 0.95f), new Color(1f, 0.45f, 0.10f), rRatio);
+            }
+            if (bossRageLabel != null)
+            {
+                bossRageLabel.text = rageFlashing ? "🔥 ĐẦY NỘ!" : $"NỘ {Mathf.RoundToInt(Mathf.Clamp01(ragePct) * 100f)}%";
+                bossRageLabel.color = rageFlashing ? new Color(1f, 0.35f, 0.25f) : new Color(1f, 0.72f, 0.28f);
+            }
+        }
+
         public void SetPkHud(bool active, float hpPct = 1f, float mult = 1f, Color? fillColor = null)
         {
             if (pkHudObj == null) return;
@@ -760,11 +1007,150 @@ namespace TikTokLiveGame
             }
         }
 
+        /// <summary>
+        /// Wind-up, dash toward the target, strike and return. Returns seconds until the strike lands.
+        /// </summary>
+        public float PlayPkDashAttack(Vector3 targetWorldPos, float duration)
+        {
+            dashStartAt = Time.time;
+            dashDuration = Mathf.Clamp(duration, 0.35f, 0.9f);
+            Vector3 delta = targetWorldPos - transform.position;
+            delta.z = 0f;
+            dashOffsetTarget = delta * 0.7f;
+            return dashDuration * 0.45f;
+        }
+
+        /// <summary>Knockback + shake + color flash when this dragon takes a hit.</summary>
+        public void PlayPkHitReact(Vector3 fromWorldPos, float strength, Color flashColor)
+        {
+            Vector3 dir = transform.position - fromWorldPos;
+            dir.z = 0f;
+            dir = dir.sqrMagnitude > 0.0001f ? dir.normalized : Vector3.right;
+            knockOffset += dir * (0.32f * strength);
+            hitFlashUntil = Time.time + 0.12f + 0.06f * strength;
+            hitFlashColor = flashColor;
+        }
+
+        private void ResetPkCombatOffset()
+        {
+            dashStartAt = -10f;
+            knockOffset = Vector3.zero;
+            hitFlashUntil = 0f;
+            if (hitFlashing && dragonRenderer != null) dragonRenderer.color = hitFlashBaseColor;
+            hitFlashing = false;
+            if (visualRoot != null) visualRoot.localPosition = Vector3.zero;
+        }
+
+        private void UpdatePkCombatOffset()
+        {
+            if (visualRoot == null) return;
+            Vector3 offset = Vector3.zero;
+
+            float since = Time.time - dashStartAt;
+            if (since >= 0f && since < dashDuration)
+            {
+                float t = since / dashDuration;
+                float k;
+                if (t < 0.2f)
+                {
+                    k = -0.14f * Mathf.Sin(t / 0.2f * Mathf.PI * 0.5f);
+                }
+                else if (t < 0.45f)
+                {
+                    float u = (t - 0.2f) / 0.25f;
+                    k = Mathf.Lerp(-0.14f, 1f, 1f - (1f - u) * (1f - u) * (1f - u));
+                }
+                else if (t < 0.55f)
+                {
+                    k = 1f;
+                }
+                else
+                {
+                    float u = (t - 0.55f) / 0.45f;
+                    k = Mathf.Lerp(1f, 0f, u * u * (3f - 2f * u));
+                }
+                offset += dashOffsetTarget * k;
+
+                if (!isWorldBoss && t >= 0.2f && t < 0.5f && Time.time >= nextAfterimageAt)
+                {
+                    nextAfterimageAt = Time.time + 0.03f;
+                    SpawnAfterimage();
+                }
+            }
+
+            knockOffset = Vector3.Lerp(knockOffset, Vector3.zero, Time.deltaTime * 9f);
+            offset += knockOffset;
+
+            bool flashing = Time.time < hitFlashUntil;
+            if (flashing) offset += (Vector3)(Random.insideUnitCircle * 0.07f);
+            visualRoot.localPosition = offset;
+
+            if (dragonRenderer == null) return;
+            if (flashing)
+            {
+                if (!hitFlashing)
+                {
+                    hitFlashing = true;
+                    hitFlashBaseColor = dragonRenderer.color;
+                }
+                float f = Mathf.PingPong(Time.time * 28f, 1f);
+                Color c = Color.Lerp(hitFlashBaseColor, hitFlashColor, 0.45f + 0.5f * f);
+                c.a = hitFlashBaseColor.a;
+                dragonRenderer.color = c;
+            }
+            else if (hitFlashing)
+            {
+                hitFlashing = false;
+                dragonRenderer.color = hitFlashBaseColor;
+            }
+        }
+
+        private void SpawnAfterimage()
+        {
+            if (dragonRenderer == null || dragonRenderer.sprite == null) return;
+            GameObject ghost = new("DashAfterimage");
+            ghost.transform.position = dragonRenderer.transform.position + new Vector3(0f, 0f, 0.01f);
+            ghost.transform.rotation = dragonRenderer.transform.rotation;
+            SpriteRenderer sr = ghost.AddComponent<SpriteRenderer>();
+            sr.sprite = dragonRenderer.sprite;
+            sr.flipX = dragonRenderer.flipX;
+            sr.sortingOrder = dragonRenderer.sortingOrder - 1;
+            Color aura = Data != null ? DragonCatalog.GetSpecies(Data.speciesId).AuraColor : Color.white;
+            sr.color = new Color(aura.r, aura.g, aura.b, 0.55f);
+            PkVfxFader f = ghost.AddComponent<PkVfxFader>();
+            f.Sr = sr;
+            f.Life = 0.28f;
+            f.StartColor = sr.color;
+            f.StartScale = dragonRenderer.transform.lossyScale;
+            f.EndScale = dragonRenderer.transform.lossyScale * 0.92f;
+            f.FadePower = 1.6f;
+            f.Apply();
+        }
+
+        /// <summary>Plays this dragon's elemental ambient skill VFX around its current position.</summary>
+        public DragonElement PlayAmbientElementSkill(DragonElement? overrideElement = null)
+        {
+            if (Data == null) return DragonElement.Hoa;
+            DragonSpecies sp = DragonCatalog.GetSpecies(Data.speciesId);
+            DragonElement el = overrideElement ?? (sp.SecondaryElement.HasValue && Random.value < 0.3f
+                ? sp.SecondaryElement.Value
+                : sp.Element);
+            int dragonOrder = dragonRenderer != null ? dragonRenderer.sortingOrder : 10;
+            int order = el == DragonElement.Thuy ? Mathf.Max(4, dragonOrder - 4) : dragonOrder + 2;
+            Vector3 fallbackCenter = VisualCenter;
+            PkBattleVfx.Instance.PlayAmbientElementVfx(el, fallbackCenter, VisualScale, order,
+                () => this != null ? VisualCenter : fallbackCenter);
+            return el;
+        }
+
         public void EndPkArena()
         {
+            ResetPkCombatOffset();
             pkOverrideActive = false;
+            bossLookTarget = null;
             freezeMoveUntil = 0f;
             victoryScaleMult = 1f;
+            lastShownCdTenths = -1;
             SetPkHud(false);
             HomePosition = transform.position;
             RefreshVisuals();
@@ -777,6 +1163,17 @@ namespace TikTokLiveGame
             lungeUntil = Time.time + 1.2f;
             if (Mathf.Abs(targetPos.x - transform.position.x) > 0.05f)
                 dragonRenderer.flipX = targetPos.x > transform.position.x;
+        }
+
+        public void SpawnPkDamagePopup(int damage, bool isAdvantage, Vector3 worldPos)
+        {
+            Color col = isAdvantage ? new Color(1f, 0.86f, 0.18f) : new Color(1f, 0.30f, 0.28f);
+            string label = isAdvantage ? $"-{damage}!" : $"-{damage}";
+            Vector3 localPos = transform.InverseTransformPoint(worldPos);
+            localPos.z = -0.05f;
+            TextMesh tm = CreateText("PkDmgPopup", localPos, 54, col, 145, false, 0.105f);
+            tm.text = label;
+            StartCoroutine(AnimateDamagePopup(tm));
         }
 
         public void SpawnPkDamagePopup(int damage, bool isAdvantage)
@@ -820,6 +1217,17 @@ namespace TikTokLiveGame
 
         private void PickNextRoamTarget()
         {
+            if (bossLookTarget.HasValue)
+            {
+                Vector3 c = bossLookTarget.Value;
+                float ang = Random.value * Mathf.PI * 2f;
+                float rx = Random.Range(8.2f, 16.5f);
+                float ry = Random.Range(5.5f, 11.0f);
+                roamTarget = c + new Vector3(Mathf.Cos(ang) * rx, Mathf.Sin(ang) * ry, 0f);
+                roamSpeed = Random.Range(0.22f, 0.42f);
+                return;
+            }
+
             float padX = 3.5f;
             float padY = 2.5f;
             float minX = worldBounds.width > padX * 2f ? worldBounds.xMin + padX : -10f;
@@ -848,7 +1256,16 @@ namespace TikTokLiveGame
                 }
             }
 
-            float bob = Mathf.Sin(Time.time * 2.4f + phase) * 0.12f;
+            float bob = isWorldBoss
+                ? Mathf.Sin(Time.time * 1.85f + phase) * 0.22f
+                : Mathf.Sin(Time.time * 2.4f + phase) * 0.12f;
+
+            if (isWorldBoss && Time.time >= nextBossTurnAt)
+            {
+                nextBossTurnAt = Time.time + Random.Range(2.5f, 4.4f);
+                bool nextFaceRight = Random.value < 0.82f ? !pkOverrideFaceRight : pkOverrideFaceRight;
+                ApplyBossTurn(nextFaceRight, allowLunge: true);
+            }
 
             if (topRank is >= 1 and <= 3 && !isDimmed && topGlowBack != null && topGlowBack.gameObject.activeSelf)
             {
@@ -937,20 +1354,47 @@ namespace TikTokLiveGame
                         if (step.magnitude > dist) step = delta;
                         HomePosition += new Vector3(step.x, step.y, 0f);
 
-                        if (Mathf.Abs(step.x) > 0.001f)
+                        if (!bossLookTarget.HasValue && Mathf.Abs(step.x) > 0.001f)
                             dragonRenderer.flipX = step.x > 0f;
                     }
                 }
+
+                if (bossLookTarget.HasValue && Mathf.Abs(bossLookTarget.Value.x - HomePosition.x) > 0.05f)
+                    dragonRenderer.flipX = bossLookTarget.Value.x > HomePosition.x;
 
                 Vector3 desiredPos = HomePosition + new Vector3(0f, bob, 0f);
                 transform.position = Vector3.Lerp(transform.position, desiredPos, Time.deltaTime * 8f);
             }
 
+            UpdatePkCombatOffset();
+
             if (Time.time < burstUntil)
             {
                 float pulse = 1f + Mathf.Sin(Time.time * 18f) * 0.12f;
-                visualRoot.localRotation = Quaternion.Euler(0f, 0f, Mathf.Sin(Time.time * 12f) * 6f);
-                auraRenderer.transform.localScale = Vector3.one * (3.2f * pulse);
+                visualRoot.localRotation = Quaternion.Euler(0f, 0f, Mathf.Sin(Time.time * 12f) * (isWorldBoss ? 4.2f : 6f));
+                if (!isWorldBoss && auraRenderer != null)
+                    auraRenderer.transform.localScale = Vector3.one * (3.2f * pulse);
+            }
+            else if (isWorldBoss)
+            {
+                float turnElapsed = Time.time - bossTurnPopStartAt;
+                if (turnElapsed >= 0f && turnElapsed < 0.32f)
+                {
+                    float u = turnElapsed / 0.32f;
+                    float sx = 1f - Mathf.Sin(u * Mathf.PI) * 0.16f;
+                    float sy = 1f + Mathf.Sin(u * Mathf.PI) * 0.07f;
+                    if (dragonRenderer != null)
+                        dragonRenderer.transform.localScale = new Vector3(sx, sy, 1f);
+                    float lean = (pkOverrideFaceRight ? -1f : 1f) * Mathf.Sin(u * Mathf.PI) * 4.5f;
+                    visualRoot.localRotation = Quaternion.Euler(0f, 0f, lean);
+                }
+                else
+                {
+                    if (dragonRenderer != null)
+                        dragonRenderer.transform.localScale = Vector3.one;
+                    float idleSway = Mathf.Sin(Time.time * 1.4f + phase) * 1.8f;
+                    visualRoot.localRotation = Quaternion.Euler(0f, 0f, idleSway);
+                }
             }
             else
             {
