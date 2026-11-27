@@ -38,6 +38,9 @@ namespace TikTokLiveGame
         private SpriteRenderer bossRageBack;
         private SpriteRenderer bossRageFill;
         private TextMesh bossRageLabel;
+        private GameObject bossSkillCircleObj;
+        private MeshRenderer bossSkillCircleRenderer;
+        private MaterialPropertyBlock bossSkillCircleProps;
         private bool isDimmed;
         private bool isFocusedOrder;
 
@@ -285,6 +288,23 @@ namespace TikTokLiveGame
             pkMultLabel.alignment = TextAlignment.Left;
             pkHudObj.SetActive(false);
 
+            bossSkillCircleObj = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            bossSkillCircleObj.name = "BossSkillCircle";
+            Destroy(bossSkillCircleObj.GetComponent<Collider>());
+            bossSkillCircleObj.transform.SetParent(transform, false);
+            bossSkillCircleObj.transform.localPosition = new Vector3(0.95f, 1.11f, -0.01f);
+            bossSkillCircleObj.transform.localScale = new Vector3(0.28f, 0.28f, 1f);
+            bossSkillCircleRenderer = bossSkillCircleObj.GetComponent<MeshRenderer>();
+            Shader radialShader = Resources.Load<Shader>("Shaders/RadialProgress") ?? Shader.Find("Custom/RadialProgress");
+            if (radialShader != null)
+            {
+                Material radialMat = new(radialShader) { renderQueue = 3205 };
+                bossSkillCircleRenderer.sharedMaterial = radialMat;
+            }
+            bossSkillCircleRenderer.sortingOrder = 21;
+            bossSkillCircleProps = new MaterialPropertyBlock();
+            bossSkillCircleObj.SetActive(false);
+
             RefreshVisuals();
             LoadAvatar();
         }
@@ -452,6 +472,7 @@ namespace TikTokLiveGame
                 MeshRenderer mr = bossRageLabel.GetComponent<MeshRenderer>();
                 if (mr != null) mr.sortingOrder = 20 + boost;
             }
+            if (bossSkillCircleRenderer != null) bossSkillCircleRenderer.sortingOrder = 21 + boost;
         }
 
         public void SetActorVisible(bool visible)
@@ -518,6 +539,7 @@ namespace TikTokLiveGame
             statsLabel.transform.localPosition = new Vector3(0f, topOfDragonY + 0.38f, 0f);
             skBarBack.transform.localPosition = new Vector3(0f, topOfDragonY + 0.19f, 0f);
             if (expBarBack != null) expBarBack.transform.localPosition = new Vector3(0f, topOfDragonY + 0.07f, 0f);
+            if (bossSkillCircleObj != null) bossSkillCircleObj.transform.localPosition = new Vector3(0.95f, topOfDragonY + 0.13f, -0.01f);
             floatingText.transform.localPosition = new Vector3(0f, floatingTextBelowFeet ? feetBottomY - 0.08f : topOfDragonY + 1.36f, 0f);
             if (hungryBubbleObj != null)
             {
@@ -913,7 +935,11 @@ namespace TikTokLiveGame
         {
             bossLookTarget = targetWorldPos;
             if (targetWorldPos.HasValue)
+            {
                 FaceWorldPoint(targetWorldPos.Value);
+                if (Vector2.Distance((Vector2)roamTarget, (Vector2)targetWorldPos.Value) > 11.5f)
+                    PickNextRoamTarget();
+            }
         }
 
         public void FaceWorldPoint(Vector3 targetWorldPos)
@@ -926,65 +952,29 @@ namespace TikTokLiveGame
 
         public void UpdateBossSkillCooldownHud(bool active, float remainingSec = 0f, float totalCdSec = 5f)
         {
-            if (pkHudObj == null) return;
-            pkHudObj.SetActive(active);
-            if (!active)
+            if (pkHudObj != null) pkHudObj.SetActive(false);
+            if (bossSkillCircleObj == null || bossSkillCircleRenderer == null) return;
+            bossSkillCircleObj.SetActive(active && !isWorldBoss);
+            if (!active || isWorldBoss)
             {
                 lastShownCdTenths = -1;
                 return;
             }
 
             float readyRatio = totalCdSec > 0.05f ? Mathf.Clamp01(1f - remainingSec / totalCdSec) : 1f;
-            if (pkHpFill != null)
-            {
-                pkHpFill.transform.localScale = new Vector3(Mathf.Max(0.02f, readyRatio), 1f, 1f);
-                pkHpFill.transform.localPosition = new Vector3((readyRatio - 1f) * 0.5f, 0f, -0.01f);
-                pkHpFill.color = readyRatio >= 0.98f
-                    ? new Color(1f, 0.88f, 0.25f)
-                    : new Color(0.22f, 0.82f, 1f);
-            }
-            if (pkMultLabel != null)
-            {
-                int tenths = Mathf.Max(0, Mathf.CeilToInt(remainingSec * 10f));
-                if (tenths != lastShownCdTenths)
-                {
-                    lastShownCdTenths = tenths;
-                    pkMultLabel.text = tenths <= 0 ? "RA CHIÊU!" : $"{tenths * 0.1f:0.0}s";
-                    pkMultLabel.color = tenths <= 5 ? new Color(1f, 0.90f, 0.30f) : new Color(0.75f, 0.95f, 1f);
-                }
-            }
+            Color fillCol = readyRatio >= 0.98f
+                ? new Color(1f, 0.88f, 0.25f, 1f)
+                : new Color(0.22f, 0.85f, 1f, 1f);
+
+            bossSkillCircleProps ??= new MaterialPropertyBlock();
+            bossSkillCircleProps.SetFloat("_Progress", Mathf.Max(0.02f, readyRatio));
+            bossSkillCircleProps.SetColor("_Color", fillCol);
+            bossSkillCircleRenderer.SetPropertyBlock(bossSkillCircleProps);
         }
 
         public void UpdateBossHudHp(long curHp, long maxHp, float ragePct = 0f, bool rageFlashing = false)
         {
-            if (pkHudObj == null) return;
-            pkHudObj.SetActive(true);
-            float pct = maxHp > 0 ? Mathf.Clamp01((float)((double)curHp / maxHp)) : 0f;
-            if (pkHpFill != null)
-            {
-                pkHpFill.transform.localScale = new Vector3(Mathf.Max(0.001f, pct), 1f, 1f);
-                pkHpFill.transform.localPosition = new Vector3((pct - 1f) * 0.5f, 0f, -0.01f);
-                pkHpFill.color = Color.Lerp(new Color(1f, 0.18f, 0.18f), new Color(1f, 0.55f, 0.12f), pct);
-            }
-            if (pkMultLabel != null)
-            {
-                pkMultLabel.text = $"HP {curHp:N0}";
-                pkMultLabel.color = new Color(1f, 0.90f, 0.35f);
-            }
-            if (bossRageFill != null)
-            {
-                float rRatio = rageFlashing ? 1f : Mathf.Clamp01(ragePct);
-                bossRageFill.transform.localScale = new Vector3(Mathf.Max(0.005f, rRatio), 1f, 1f);
-                bossRageFill.transform.localPosition = new Vector3((rRatio - 1f) * 0.5f, 0f, -0.01f);
-                bossRageFill.color = rageFlashing
-                    ? Color.Lerp(new Color(1f, 0.22f, 0.12f), new Color(1f, 0.92f, 0.25f), Mathf.PingPong(Time.unscaledTime * 10f, 1f))
-                    : Color.Lerp(new Color(0.85f, 0.32f, 0.95f), new Color(1f, 0.45f, 0.10f), rRatio);
-            }
-            if (bossRageLabel != null)
-            {
-                bossRageLabel.text = rageFlashing ? "🔥 ĐẦY NỘ!" : $"NỘ {Mathf.RoundToInt(Mathf.Clamp01(ragePct) * 100f)}%";
-                bossRageLabel.color = rageFlashing ? new Color(1f, 0.35f, 0.25f) : new Color(1f, 0.72f, 0.28f);
-            }
+            if (pkHudObj != null) pkHudObj.SetActive(false);
         }
 
         public void SetPkHud(bool active, float hpPct = 1f, float mult = 1f, Color? fillColor = null)
@@ -1221,10 +1211,10 @@ namespace TikTokLiveGame
             {
                 Vector3 c = bossLookTarget.Value;
                 float ang = Random.value * Mathf.PI * 2f;
-                float rx = Random.Range(8.2f, 16.5f);
-                float ry = Random.Range(5.5f, 11.0f);
+                float rx = Random.Range(5.4f, 10.6f);
+                float ry = Random.Range(4.0f, 8.0f);
                 roamTarget = c + new Vector3(Mathf.Cos(ang) * rx, Mathf.Sin(ang) * ry, 0f);
-                roamSpeed = Random.Range(0.22f, 0.42f);
+                roamSpeed = Random.Range(0.35f, 0.65f);
                 return;
             }
 

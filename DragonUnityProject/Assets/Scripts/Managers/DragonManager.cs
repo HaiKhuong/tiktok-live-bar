@@ -69,6 +69,7 @@ namespace TikTokLiveGame
         public int Count => players.Count;
         public bool IsEvolutionBusy => isArenaRunning || arenaQueue.Count > 0 || isEvolutionRunning || isPkRunning || isBossRunning;
         public bool IsBossModeActive => isBossRunning || ActiveBossState != null;
+        public float SecondsUntilNextBoss => Mathf.Max(0f, nextBossAt - Time.unscaledTime);
         public PkUiState ActivePkState { get; private set; }
         public BossUiState ActiveBossState { get; private set; }
 
@@ -1637,9 +1638,21 @@ namespace TikTokLiveGame
                         onFieldIds.Add(pd.userId);
                         if (actors.TryGetValue(pd.userId, out DragonActor pa) && pa != null)
                         {
+                            pa.SetActorVisible(true);
                             pa.SetDimmed(false);
                             pa.SetBossLookTarget(bossCenter);
                             KeepScatteredAroundBoss(pa, bossCenter, i);
+                        }
+                    }
+
+                    // Ensure any hungry/exhausted dragons stay completely hidden during Boss mode
+                    foreach (KeyValuePair<string, DragonActor> pair in actors)
+                    {
+                        if (pair.Value == null || onFieldIds.Contains(pair.Key)) continue;
+                        if (players.TryGetValue(pair.Key, out DragonPlayerData pd) && pd != null &&
+                            DragonCatalog.GetSkState(pd.sk) == SkState.Exhausted)
+                        {
+                            pair.Value.SetActorVisible(false);
                         }
                     }
 
@@ -2367,12 +2380,12 @@ namespace TikTokLiveGame
         {
             Vector2 delta = (Vector2)(actor.HomePosition - center);
             float dist = delta.magnitude;
-            // Let dragons roam naturally across a wide scattered area [7.2 .. 19.5] without crowding onto the giant Boss
-            if (dist >= 7.2f && dist <= 19.5f) return;
+            // Keep dragons moving around the Boss within a balanced radius [4.8 .. 11.8]
+            if (dist >= 4.8f && dist <= 11.8f) return;
 
             float goldenAngle = indexHint * 2.39996f + UnityEngine.Random.Range(-0.25f, 0.25f);
-            float rx = UnityEngine.Random.Range(8.2f, 16.8f);
-            float ry = UnityEngine.Random.Range(5.6f, 11.2f);
+            float rx = UnityEngine.Random.Range(5.4f, 10.6f);
+            float ry = UnityEngine.Random.Range(4.0f, 8.0f);
             Vector3 scattered = center + new Vector3(Mathf.Cos(goldenAngle) * rx, Mathf.Sin(goldenAngle) * ry, 0f);
             actor.SetHomePosition(scattered);
         }
@@ -2414,11 +2427,7 @@ namespace TikTokLiveGame
         {
             actor.EndPkArena();
             actor.UpdateBossSkillCooldownHud(false);
-            Vector2 away = (Vector2)(actor.transform.position - bossCenter);
-            if (away.sqrMagnitude < 0.01f) away = UnityEngine.Random.insideUnitCircle.normalized;
-            else away.Normalize();
-            actor.SetHomePosition(bossCenter + new Vector3(away.x * 16f, away.y * 11f, 0f));
-            actor.SetDimmed(true);
+            actor.SetActorVisible(false);
             actor.ShowFloatingText("ĐÓI BỤNG • RỜI SÂN!", new Color(1f, 0.45f, 0.45f), 2.8f);
         }
 
