@@ -21,7 +21,7 @@ namespace TikTokLiveGame
         {
             // Hoa (3 don he + 1 song he)
             new("hoa_1", "Hỏa Long Tiểu", DragonElement.Hoa, new Color(1f, 0.55f, 0.35f), new Color(1f, 0.32f, 0.1f)),
-            new("hoa_2", "Xích Diễm Long", DragonElement.Hoa, new Color(1f, 0.42f, 0.25f), new Color(1f, 0.2f, 0.05f)),
+            new("hoa_2", "Xích Diễm Long", DragonElement.Hoa, Color.white, new Color(1f, 0.2f, 0.05f)),
             new("hoa_3", "Phần Thiên Long", DragonElement.Hoa, new Color(1f, 0.65f, 0.25f), new Color(1f, 0.45f, 0.08f)),
             new("hoa_4", "Viêm Hoàng Lôi Long", DragonElement.Hoa, new Color(1f, 0.35f, 0.35f), new Color(1f, 0.15f, 0.15f), DragonElement.Loi),
 
@@ -35,7 +35,7 @@ namespace TikTokLiveGame
             new("dia_1", "Nham Thạch Long", DragonElement.Dia, new Color(0.95f, 0.78f, 0.48f), new Color(0.85f, 0.55f, 0.2f)),
             new("dia_2", "Hoàng Thổ Long", DragonElement.Dia, new Color(1f, 0.85f, 0.38f), new Color(0.95f, 0.7f, 0.15f)),
             new("dia_3", "Thiết Giáp Long", DragonElement.Dia, new Color(0.82f, 0.75f, 0.62f), new Color(0.7f, 0.6f, 0.4f)),
-            new("dia_4", "Cự Nham Hỏa Long", DragonElement.Dia, new Color(0.9f, 0.65f, 0.42f), new Color(0.8f, 0.45f, 0.18f), DragonElement.Hoa),
+            new("dia_4", "Cự Nham Hỏa Long", DragonElement.Dia, Color.white, new Color(0.8f, 0.45f, 0.18f), DragonElement.Hoa),
 
             // Thuy (3 don he + 1 song he)
             new("thuy_1", "Thủy Triều Long", DragonElement.Thuy, new Color(0.45f, 0.82f, 1f), new Color(0.15f, 0.65f, 1f)),
@@ -60,6 +60,16 @@ namespace TikTokLiveGame
             new("loi_4", "Tử Lôi Long", DragonElement.Loi, Color.white, new Color(0.35f, 0.75f, 1f))
         };
 
+        private static readonly HashSet<string> DisabledSpeciesIds = new()
+        {
+            "hoa_1", "hoa_3",
+            "phong_1", "phong_2",
+            "thuy_1", "thuy_4", "thuy_5",
+            "quang_2",
+            "am_3",
+            "loi_2"
+        };
+
         private static readonly Dictionary<string, DragonSpecies> ById = BuildMap();
 
         private static Dictionary<string, DragonSpecies> BuildMap()
@@ -70,11 +80,12 @@ namespace TikTokLiveGame
         }
 
         public static IReadOnlyList<DragonSpecies> AllSpecies => SpeciesList;
+        public static bool IsSpeciesAvailable(string id) => !string.IsNullOrEmpty(id) && ById.ContainsKey(id) && !DisabledSpeciesIds.Contains(id);
 
         public static DragonSpecies GetSpecies(string id)
         {
             if (!string.IsNullOrEmpty(id) && ById.TryGetValue(id, out DragonSpecies found)) return found;
-            return SpeciesList[0];
+            return SpeciesList[1]; // hoa_2 fallback if missing
         }
 
         public static DragonSpecies PickRandomSpecies(string excludeId = null)
@@ -82,20 +93,20 @@ namespace TikTokLiveGame
             int totalWeight = 0;
             foreach (DragonSpecies s in SpeciesList)
             {
-                if (s.Id == excludeId) continue;
+                if (s.Id == excludeId || DisabledSpeciesIds.Contains(s.Id)) continue;
                 totalWeight += s.RarityWeight;
             }
-            if (totalWeight <= 0) return SpeciesList[0];
+            if (totalWeight <= 0) return GetSpecies("hoa_2");
 
             int roll = UnityEngine.Random.Range(0, totalWeight);
             int acc = 0;
             foreach (DragonSpecies s in SpeciesList)
             {
-                if (s.Id == excludeId) continue;
+                if (s.Id == excludeId || DisabledSpeciesIds.Contains(s.Id)) continue;
                 acc += s.RarityWeight;
                 if (roll < acc) return s;
             }
-            return SpeciesList[0];
+            return GetSpecies("hoa_2");
         }
 
         public static string FormatElements(DragonSpecies sp)
@@ -163,6 +174,13 @@ namespace TikTokLiveGame
             if (level >= 20) return DragonEvolutionStage.CuLong;
             if (level >= 10) return DragonEvolutionStage.ThieuLong;
             return DragonEvolutionStage.AuLong;
+        }
+
+        public static int GetTierForLevel(int level)
+        {
+            if (level >= 20) return 3;
+            if (level >= 10) return 2;
+            return 1;
         }
 
         public static string StageName(DragonEvolutionStage stage) => stage switch

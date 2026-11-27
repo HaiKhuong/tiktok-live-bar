@@ -130,10 +130,16 @@ namespace TikTokLiveGame
             top5BoardBottomY = 86f;
             if (hudVisible)
             {
+                bool inBossHonor = dragonManager != null &&
+                                   dragonManager.ActiveBossState != null &&
+                                   dragonManager.ActiveBossState.IsVictoryPhase &&
+                                   dragonManager.ActiveBossState.HonorSpotlightActive;
                 DrawHeader(w);
-                DrawTop5Board(w);
+                if (!inBossHonor)
+                    DrawTop5Board(w);
                 DrawFocusedDragonCard(w, h);
-                DrawGuideBoard(w, h);
+                if (!inBossHonor)
+                    DrawGuideBoard(w, h);
                 DrawBossCountdownBoard(w, h);
                 DrawBossOverlay(w, h);
             }
@@ -192,10 +198,10 @@ namespace TikTokLiveGame
 
                 GUI.DrawTexture(new Rect(x, y, boxW, boxH), top5BoardTex, ScaleMode.ScaleToFit, true);
 
-                float[] rowCenters = { 0.3982f, 0.5306f, 0.6623f, 0.7971f, 0.9311f };
-                float rowH = boxH * 0.088f;
-                float textX = x + boxW * 0.24f;
-                float textW = boxW * 0.70f;
+                float[] rowCenters = { 0.4384f, 0.5643f, 0.6838f, 0.8045f, 0.9299f };
+                float rowH = boxH * 0.082f;
+                float textX = x + boxW * 0.245f;
+                float textW = boxW * 0.68f;
 
                 for (int i = 0; i < top.Count && i < 5; i++)
                 {
@@ -258,9 +264,9 @@ namespace TikTokLiveGame
             if (boardTex != null)
             {
                 bool hasCustomBossBoard = top5BossBoardTex != null;
-                float boxW = hasCustomBossBoard ? Mathf.Min(338f, w * 0.64f) : Mathf.Min(236f, w * 0.45f);
+                float boxW = hasCustomBossBoard ? Mathf.Min(256f, w * 0.48f) : Mathf.Min(236f, w * 0.45f);
                 float boxH = boxW * (boardTex.height / (float)boardTex.width);
-                float x = hasCustomBossBoard ? (w - boxW * 0.91f - 8f) : (w - boxW - 8f);
+                float x = w - boxW - 8f;
                 const float y = 86f;
 
                 GUI.DrawTexture(new Rect(x, y, boxW, boxH), boardTex, ScaleMode.ScaleToFit, true);
@@ -279,12 +285,12 @@ namespace TikTokLiveGame
                     top5BoardBottomY = y + boxH;
                 }
 
-                float[] rowCenters = top5BossBoardTex != null
-                    ? new[] { 0.4033f, 0.5205f, 0.6384f, 0.7585f, 0.8843f }
-                    : new[] { 0.3982f, 0.5306f, 0.6623f, 0.7971f, 0.9311f };
-                float rowH = boxH * (top5BossBoardTex != null ? 0.074f : 0.088f);
-                float textX = x + boxW * (top5BossBoardTex != null ? 0.395f : 0.24f);
-                float textW = boxW * (top5BossBoardTex != null ? 0.465f : 0.70f);
+                float[] rowCenters = hasCustomBossBoard
+                    ? new[] { 0.4245f, 0.5455f, 0.6664f, 0.7912f, 0.9183f }
+                    : new[] { 0.4384f, 0.5643f, 0.6838f, 0.8045f, 0.9299f };
+                float rowH = boxH * (hasCustomBossBoard ? 0.076f : 0.082f);
+                float textX = x + boxW * (hasCustomBossBoard ? 0.265f : 0.245f);
+                float textW = boxW * (hasCustomBossBoard ? 0.615f : 0.68f);
 
                 GUIStyle bossRowStyle = new(top5RowStyle)
                 {
@@ -350,10 +356,10 @@ namespace TikTokLiveGame
             GUI.DrawTexture(new Rect(x, y, boardW, boardH), bossBadgeBoardTex, ScaleMode.ScaleToFit, true);
 
             Rect slotRect = new(
-                x + boardW * 0.169f,
-                y + boardH * 0.617f,
-                boardW * 0.678f,
-                boardH * 0.155f
+                x + boardW * 0.11f,
+                y + boardH * 0.704f,
+                boardW * 0.78f,
+                boardH * 0.191f
             );
 
             bool bossActive = dragonManager.IsBossModeActive;
@@ -637,8 +643,8 @@ namespace TikTokLiveGame
 
                 GUI.DrawTexture(new Rect(cx, cy, fcW, fcH), focusedCardTex, ScaleMode.ScaleToFit, true);
 
-                int focusTier = Mathf.Max(0, focusedDragon.level / 10);
-                Sprite[] dragonFrames = DragonSpriteLibrary.GetDragonFrames(focusedDragon.speciesId, focusTier);
+                int focusTier = DragonCatalog.GetTierForLevel(focusedDragon.level);
+                Sprite[] dragonFrames = DragonSpriteLibrary.GetDragonFrames(focusedDragon.speciesId, focusTier, DragonQualityTier.Hd);
                 if (dragonFrames != null && dragonFrames.Length > 0 && dragonFrames[0] != null)
                 {
                     Sprite frame0 = dragonFrames[0];
@@ -653,7 +659,7 @@ namespace TikTokLiveGame
                     Rect avatarRect = new(circleCx - drawW * 0.5f, circleCy - drawH * 0.5f, drawW, drawH);
 
                     Color prevCol = GUI.color;
-                    GUI.color = sp.BodyTint;
+                    GUI.color = DragonSpriteLibrary.UsesCustomTierSheet(focusedDragon.speciesId, focusTier) ? Color.white : sp.BodyTint;
                     GUI.DrawTextureWithTexCoords(avatarRect, tex, uv, true);
                     GUI.color = prevCol;
                 }
@@ -962,7 +968,7 @@ namespace TikTokLiveGame
         {
             float boxW = Mathf.Min(360f, w - 28f);
             float baseY = 110f;
-            GUI.Box(new Rect(14f, baseY, boxW, 328f), GUIContent.none, panelStyle);
+            GUI.Box(new Rect(14f, baseY, boxW, 370f), GUIContent.none, panelStyle);
             GUI.Label(new Rect(26f, baseY + 8f, boxW - 24f, 22f), $"Trạng thái: {connectionStatus}", controlSmallStyle);
 
             tiktokUsername = GUI.TextField(new Rect(26f, baseY + 34f, boxW - 135f, 30f), tiktokUsername, inputStyle);
@@ -1046,6 +1052,15 @@ namespace TikTokLiveGame
             {
                 demoAutoLike = !demoAutoLike;
                 nextDemoLikeAt = 0f;
+            }
+            GUI.backgroundColor = prevBg;
+
+            bool isUhd = DragonSpriteLibrary.IsUltraHdMode;
+            string qLabel = isUhd ? "Chất lượng: SIÊU NÉT THÔNG MINH (Đổi về HD)" : "Chất lượng: CHỈ HD (Bật Siêu Nét)";
+            if (isUhd) GUI.backgroundColor = new Color(0.25f, 0.85f, 1f);
+            if (GUI.Button(new Rect(26f, baseY + 318f, 318f, 34f), qLabel, buttonStyle))
+            {
+                dragonManager?.ToggleDragonQualityMode();
             }
             GUI.backgroundColor = prevBg;
         }

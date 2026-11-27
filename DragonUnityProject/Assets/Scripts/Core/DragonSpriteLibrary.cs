@@ -4,9 +4,18 @@ using UnityEngine;
 
 namespace TikTokLiveGame
 {
+    public enum DragonQualityTier
+    {
+        Sd = 0,
+        Hd = 1,
+        Uhd = 2
+    }
+
     public static class DragonSpriteLibrary
     {
         private static readonly Dictionary<string, Sprite[]> FramesCache = new();
+        private static readonly List<Texture2D> StreamingTexturesToRelease = new();
+        private static bool? ultraHdMode;
         private static Sprite whiteSquareSprite;
         private static Sprite softGlowSprite;
         private static Sprite ringSprite;
@@ -46,48 +55,140 @@ namespace TikTokLiveGame
             return dragonInfoFont != null ? dragonInfoFont : GetGameFont();
         }
 
-        public static Sprite[] GetDragonFrames(string speciesId = null, int tier = 0)
+        public static bool IsUltraHdMode
         {
-            string key = string.IsNullOrEmpty(speciesId) ? "default" : $"{speciesId}_tier{tier}";
-            if (FramesCache.TryGetValue(key, out Sprite[] cached)) return cached;
+            get
+            {
+                ultraHdMode ??= PlayerPrefs.GetInt("DragonUltraHdMode", 1) == 1;
+                return ultraHdMode.Value;
+            }
+        }
 
-            Texture2D sheet = null;
+        public static void SetUltraHdMode(bool ultra)
+        {
+            if (IsUltraHdMode == ultra) return;
+            ultraHdMode = ultra;
+            PlayerPrefs.SetInt("DragonUltraHdMode", ultra ? 1 : 0);
+            PlayerPrefs.Save();
+            if (!ultra)
+                ReleaseAllUhdCache();
+        }
+
+        public static void ReleaseAllUhdCache()
+        {
+            List<string> uhdKeys = new();
+            foreach (string k in FramesCache.Keys)
+            {
+                if (k.EndsWith("_uhd")) uhdKeys.Add(k);
+            }
+            for (int i = 0; i < uhdKeys.Count; i++)
+                FramesCache.Remove(uhdKeys[i]);
+
+            for (int i = 0; i < StreamingTexturesToRelease.Count; i++)
+            {
+                if (StreamingTexturesToRelease[i] != null)
+                    Object.Destroy(StreamingTexturesToRelease[i]);
+            }
+            StreamingTexturesToRelease.Clear();
+        }
+
+        public static bool UsesCustomTierSheet(string speciesId, int tier = 1)
+        {
+            if (string.IsNullOrEmpty(speciesId)) return false;
+            return FindOwnTierSheet(speciesId, tier, DragonQualityTier.Hd) != null;
+        }
+
+        public static float GetRecommendedFps(string speciesId, int tier = 1)
+        {
+            return 24f;
+        }
+
+        private static Texture2D FindOwnTierSheet(string speciesId, int tier, DragonQualityTier quality)
+        {
+            if (string.IsNullOrEmpty(speciesId)) return null;
+            int[] fallbackTiers = { 1, 2, 3 };
+
+            if (quality == DragonQualityTier.Uhd && IsUltraHdMode && tier >= 3)
+            {
+                Texture2D uhd = LoadStreamingTexture($"DragonsUHD/{speciesId}_tier{tier}.png");
+                if (uhd != null) return uhd;
+            }
+
+            if (quality == DragonQualityTier.Sd && tier <= 2)
+            {
+                Texture2D sd = Resources.Load<Texture2D>($"DragonsSD/{speciesId}_tier{tier}");
+                if (sd != null) return sd;
+                for (int i = 0; i < fallbackTiers.Length; i++)
+                {
+                    int t = fallbackTiers[i];
+                    if (t == tier || t > 2) continue;
+                    sd = Resources.Load<Texture2D>($"DragonsSD/{speciesId}_tier{t}");
+                    if (sd != null) return sd;
+                }
+            }
+
+            Texture2D sheet = Resources.Load<Texture2D>($"Dragons/{speciesId}_tier{tier}")
+                              ?? LoadStreamingTexture($"Dragons/{speciesId}_tier{tier}.png");
+            if (sheet != null) return sheet;
+
+            for (int i = 0; i < fallbackTiers.Length; i++)
+            {
+                int t = fallbackTiers[i];
+                if (t == tier) continue;
+                sheet = Resources.Load<Texture2D>($"Dragons/{speciesId}_tier{t}")
+                        ?? LoadStreamingTexture($"Dragons/{speciesId}_tier{t}.png");
+                if (sheet != null) return sheet;
+            }
+            return null;
+        }
+
+        private static Texture2D FindNewFallbackSheet(string speciesId, DragonQualityTier quality)
+        {
+            string folder = quality == DragonQualityTier.Sd ? "DragonsSD" : "Dragons";
             if (!string.IsNullOrEmpty(speciesId))
             {
-                sheet = Resources.Load<Texture2D>($"Dragons/{speciesId}_tier{tier}")
-                        ?? LoadStreamingTexture($"Dragons/{speciesId}_tier{tier}.png")
-                        ?? Resources.Load<Texture2D>($"Dragons/{speciesId}")
-                        ?? LoadStreamingTexture($"Dragons/{speciesId}.png");
-            }
-            if (sheet == null && tier > 0)
-                sheet = Resources.Load<Texture2D>($"Dragons/tier{tier}")
-                        ?? LoadStreamingTexture($"Dragons/tier{tier}.png");
-
-            if (sheet == null && !string.IsNullOrEmpty(speciesId))
-            {
+                if (speciesId.StartsWith("hoa_"))
+                    return Resources.Load<Texture2D>($"{folder}/hoa_2_tier1") ?? Resources.Load<Texture2D>("Dragons/hoa_2_tier1");
+                if (speciesId.StartsWith("phong_"))
+                    return Resources.Load<Texture2D>($"{folder}/phong_3_tier2") ?? Resources.Load<Texture2D>("Dragons/phong_3_tier2");
                 if (speciesId.StartsWith("loi_"))
-                    sheet = Resources.Load<Texture2D>("Dragons/loi_sheet");
-                else if (speciesId.StartsWith("quang_"))
-                    sheet = Resources.Load<Texture2D>("Dragons/quang_sheet");
-                else if (speciesId.StartsWith("am_"))
-                    sheet = Resources.Load<Texture2D>("Dragons/am_sheet");
-                else if (speciesId.StartsWith("phong_"))
-                    sheet = Resources.Load<Texture2D>("Dragons/phong_sheet");
+                    return Resources.Load<Texture2D>($"{folder}/loi_1_tier1") ?? Resources.Load<Texture2D>("Dragons/loi_1_tier1");
+                if (speciesId.StartsWith("dia_"))
+                    return Resources.Load<Texture2D>($"{folder}/dia_4_tier1") ?? Resources.Load<Texture2D>("Dragons/dia_4_tier1");
+                if (speciesId.StartsWith("thuy_"))
+                    return Resources.Load<Texture2D>($"{folder}/thuy_2_tier1") ?? Resources.Load<Texture2D>("Dragons/thuy_2_tier1");
+                if (speciesId.StartsWith("quang_"))
+                    return Resources.Load<Texture2D>($"{folder}/quang_1_tier1") ?? Resources.Load<Texture2D>("Dragons/quang_1_tier1");
+                if (speciesId.StartsWith("am_"))
+                    return Resources.Load<Texture2D>($"{folder}/am_2_tier2") ?? Resources.Load<Texture2D>("Dragons/am_2_tier2");
             }
+            return Resources.Load<Texture2D>($"{folder}/dia_4_tier1")
+                   ?? Resources.Load<Texture2D>("Dragons/dia_4_tier1")
+                   ?? Resources.Load<Texture2D>("Dragons/hoa_2_tier1");
+        }
+
+        public static Sprite[] GetDragonFrames(string speciesId = null, int tier = 1, DragonQualityTier quality = DragonQualityTier.Hd)
+        {
+            DragonQualityTier effectiveQ = quality;
+            if (effectiveQ == DragonQualityTier.Uhd && (!IsUltraHdMode || tier < 3))
+                effectiveQ = DragonQualityTier.Hd;
+            if (effectiveQ == DragonQualityTier.Sd && tier >= 3)
+                effectiveQ = DragonQualityTier.Hd;
+
+            string qTag = effectiveQ switch
+            {
+                DragonQualityTier.Uhd => "uhd",
+                DragonQualityTier.Sd => "sd",
+                _ => "hd"
+            };
+            string key = string.IsNullOrEmpty(speciesId) ? $"default_{qTag}" : $"{speciesId}_tier{tier}_{qTag}";
+            if (FramesCache.TryGetValue(key, out Sprite[] cached)) return cached;
+
+            Texture2D sheet = FindOwnTierSheet(speciesId, tier, effectiveQ) ?? FindNewFallbackSheet(speciesId, effectiveQ);
 
             if (sheet == null)
             {
-                if (FramesCache.TryGetValue("default", out Sprite[] defaultFrames))
-                {
-                    FramesCache[key] = defaultFrames;
-                    return defaultFrames;
-                }
-                sheet = Resources.Load<Texture2D>("Dragons/dragon_sheet");
-            }
-
-            if (sheet == null)
-            {
-                Debug.LogWarning("[DragonSpriteLibrary] Missing Resources/Dragons/dragon_sheet.png");
+                Debug.LogWarning("[DragonSpriteLibrary] Missing new dragon sheets in Resources/Dragons/");
                 return System.Array.Empty<Sprite>();
             }
 
@@ -99,14 +200,75 @@ namespace TikTokLiveGame
                 return singleFrames;
             }
 
-            const int cols = 8;
-            int rows = (sheet.width == 3200 && sheet.height == 1125) ? 5 : 8;
+            int cols = (sheet.width == 3840 || sheet.width == 4800 || sheet.width == 1920) ? 6 : 8;
+            int rows;
+            int frameCount;
+            if (sheet.width == 1920)
+            {
+                (rows, frameCount) = sheet.height switch
+                {
+                    900 => (5, 28),
+                    1260 => (7, 40),
+                    1440 => (8, 48),
+                    1620 => (9, 52),
+                    _ => (Mathf.Max(1, sheet.height / 180), Mathf.Max(1, sheet.height / 180) * 6)
+                };
+            }
+            else if (sheet.width == 2560)
+            {
+                (rows, frameCount) = sheet.height switch
+                {
+                    720 => (4, 28),
+                    900 => (5, 40),
+                    1080 => (6, 48),
+                    1260 => (7, 52),
+                    _ => (Mathf.Max(1, sheet.height / 180), Mathf.Max(1, sheet.height / 180) * 8)
+                };
+            }
+            else if (sheet.width == 3840)
+            {
+                (rows, frameCount) = sheet.height switch
+                {
+                    1800 => (5, 28),
+                    2520 => (7, 40),
+                    2880 => (8, 48),
+                    3240 => (9, 52),
+                    _ => (Mathf.Max(1, sheet.height / 360), Mathf.Max(1, sheet.height / 360) * 6)
+                };
+            }
+            else if (sheet.width == 4800)
+            {
+                (rows, frameCount) = sheet.height switch
+                {
+                    2250 => (5, 28),
+                    3150 => (7, 40),
+                    3600 => (8, 48),
+                    4050 => (9, 52),
+                    _ => (Mathf.Max(1, sheet.height / 450), Mathf.Max(1, sheet.height / 450) * 6)
+                };
+            }
+            else
+            {
+                rows = (sheet.width == 3200 && sheet.height == 900)
+                    ? 4
+                    : (sheet.width == 3200 && sheet.height == 1125)
+                        ? 5
+                        : (sheet.width == 3200 && sheet.height == 1350)
+                            ? 6
+                            : (sheet.width == 3200 && sheet.height == 1575) ? 7 : 8;
+                frameCount = (sheet.width == 3200 && sheet.height == 900)
+                    ? 28
+                    : (sheet.width == 3200 && sheet.height == 1125)
+                        ? 40
+                        : (sheet.width == 3200 && sheet.height == 1350)
+                            ? 48
+                            : (sheet.width == 3200 && sheet.height == 1575)
+                                ? 52
+                                : (sheet.width == 3200 && sheet.height == 1800) ? 60 : cols * rows;
+            }
             int fw = sheet.width / cols;
             int fh = sheet.height / rows;
-            int frameCount = (sheet.width == 3200 && sheet.height == 1125)
-                ? 40
-                : (sheet.width == 3200 && sheet.height == 1800) ? 60 : cols * rows;
-            float ppu = fw >= 350 ? 166f : 100f;
+            float ppu = fw >= 300 ? fw * (166f / 400f) : 100f;
             Sprite[] frames = new Sprite[frameCount];
 
             for (int i = 0; i < frameCount; i++)
@@ -136,6 +298,7 @@ namespace TikTokLiveGame
             };
             tex.LoadImage(bytes);
             tex.Apply(false, true);
+            StreamingTexturesToRelease.Add(tex);
             return tex;
         }
 

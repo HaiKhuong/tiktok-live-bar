@@ -14,13 +14,20 @@ namespace TikTokLiveGame
 
         private void Awake() => target = GetComponent<SpriteRenderer>();
 
-        public void SetFrames(Sprite[] nextFrames, float fps = 12f)
+        public void SetFrames(Sprite[] nextFrames, float fps = 12f, bool preserveStride = false)
         {
             frames = nextFrames ?? System.Array.Empty<Sprite>();
             framesPerSecond = Mathf.Max(1f, fps);
-            clock = Random.value / framesPerSecond;
-            frameIndex = 0;
-            target.sprite = frames.Length > 0 ? frames[0] : null;
+            if (preserveStride && frames.Length > 0)
+            {
+                frameIndex %= frames.Length;
+            }
+            else
+            {
+                clock = Random.value / framesPerSecond;
+                frameIndex = 0;
+            }
+            target.sprite = frames.Length > 0 ? frames[frameIndex] : null;
         }
 
         public void SetPlaybackSpeed(float speed)

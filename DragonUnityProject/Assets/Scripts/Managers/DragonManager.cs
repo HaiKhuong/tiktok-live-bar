@@ -45,7 +45,7 @@ namespace TikTokLiveGame
         private float nextTipVoiceAt;
         private float lastLiveEventTime;
         public const float BossIntervalSeconds = 900f; // 15 minutes
-        private static readonly string[] BossSpeciesPool = { "am_1", "hoa_4", "thuy_4", "quang_1" };
+        private static readonly string[] BossSpeciesPool = { "am_1", "hoa_4", "thuy_2", "quang_1" };
         private static readonly string[] BossTitles =
         {
             "Hỗn Mang Ma Vương",
@@ -60,6 +60,7 @@ namespace TikTokLiveGame
         private float nextBossAt;
         private int bossSpawnIndex;
         private DragonActor activeBossActor;
+        private DragonActor currentUhdActor;
         private GameObject activePkClashObj;
 
         public event Action<string, Color> FeedMessage;
@@ -69,6 +70,56 @@ namespace TikTokLiveGame
         public int Count => players.Count;
         public bool IsEvolutionBusy => isArenaRunning || arenaQueue.Count > 0 || isEvolutionRunning || isPkRunning || isBossRunning;
         public bool IsBossModeActive => isBossRunning || ActiveBossState != null;
+
+        public void ToggleDragonQualityMode()
+        {
+            bool nextUltra = !DragonSpriteLibrary.IsUltraHdMode;
+            DragonSpriteLibrary.SetUltraHdMode(nextUltra);
+            UpdateSmartUhdFocus();
+            foreach (DragonActor actor in actors.Values)
+            {
+                if (actor != null) actor.ReloadSpriteFrames();
+            }
+            if (activeBossActor != null)
+                activeBossActor.ReloadSpriteFrames();
+            FeedMessage?.Invoke(
+                nextUltra ? "Chất lượng rồng: SIÊU NÉT THÔNG MINH (UHD khi focus Tier 3)" : "Chất lượng rồng: CHỈ HD (640×360)",
+                new Color(0.45f, 0.95f, 1f));
+        }
+
+        private void UpdateSmartUhdFocus()
+        {
+            bool bossActive = IsBossModeActive;
+            bool wideRest = cameraController != null && cameraController.IsInWideRest;
+            Transform focusTf = (cameraController != null && cameraController.IsFocused && !wideRest)
+                ? cameraController.FocusedTarget
+                : null;
+
+            DragonActor nextUhd = null;
+            foreach (DragonActor actor in actors.Values)
+            {
+                if (actor == null || actor.Data == null) continue;
+                int tier = DragonCatalog.GetTierForLevel(actor.Data.level);
+                bool isFocusedActor = focusTf != null && actor.transform == focusTf;
+                bool isHealthy = !actor.IsDimmed && DragonCatalog.GetSkState(actor.Data.sk) >= SkState.Normal;
+
+                DragonQualityTier desired;
+                if (tier >= 3)
+                {
+                    bool allowUhd = DragonSpriteLibrary.IsUltraHdMode && !bossActive && !isPkRunning && isFocusedActor && isHealthy;
+                    desired = allowUhd ? DragonQualityTier.Uhd : DragonQualityTier.Hd;
+                    if (allowUhd) nextUhd = actor;
+                }
+                else
+                {
+                    bool needHd = !wideRest && ((isFocusedActor && !actor.IsDimmed) || (isPkRunning && !actor.IsDimmed));
+                    desired = needHd ? DragonQualityTier.Hd : DragonQualityTier.Sd;
+                }
+
+                actor.SetQualityTier(desired);
+            }
+            currentUhdActor = nextUhd;
+        }
         public float SecondsUntilNextBoss => Mathf.Max(0f, nextBossAt - Time.unscaledTime);
         public PkUiState ActivePkState { get; private set; }
         public BossUiState ActiveBossState { get; private set; }
@@ -114,13 +165,16 @@ namespace TikTokLiveGame
 
         private void Update()
         {
-            if (singleFocusSpotlightActive && !isEvolutionRunning && !isPkRunning && !isBossRunning && Time.unscaledTime >= singleFocusSpotlightUntil)
+            bool inBossVictory = ActiveBossState != null && ActiveBossState.IsVictoryPhase;
+            if (singleFocusSpotlightActive && !isEvolutionRunning && !isPkRunning && !inBossVictory && Time.unscaledTime >= singleFocusSpotlightUntil)
             {
                 singleFocusSpotlightActive = false;
                 ClearSpotlight();
+                if (isBossRunning && activeBossActor != null)
+                    activeBossActor.SetFocusedOrder(true);
             }
 
-            if (focusedOrderIds.Count > 0 && !isEvolutionRunning && !isPkRunning && !isBossRunning && Time.unscaledTime >= focusedOrderUntil)
+            if (focusedOrderIds.Count > 0 && !isEvolutionRunning && !isPkRunning && !inBossVictory && Time.unscaledTime >= focusedOrderUntil)
             {
                 ClearFocusedOrder();
             }
@@ -182,6 +236,7 @@ namespace TikTokLiveGame
 
             FlushPendingGiftVoices();
             UpdateCameraDragonArea();
+            UpdateSmartUhdFocus();
             TryPlayIdleTipVoice();
 
             bool camBusy = cameraController != null && (cameraController.IsInWideRest || cameraController.IsWideRestDue || cameraController.IsFocused);
@@ -595,6 +650,7 @@ namespace TikTokLiveGame
                 activePkClashObj = null;
             }
             singleFocusSpotlightActive = false;
+            cameraController?.SetBossLock(false);
             DragonSfxPlayer.Instance?.StopPkClashLoop();
 
             arenaQueue.Clear();
@@ -907,15 +963,22 @@ namespace TikTokLiveGame
                 {
                     actor.RefreshVisuals();
                     actor.PlayGiftBurst();
-                    actor.ShowFloatingText($"ĐỔI: {nextSp.Name}!", nextSp.AuraColor);
-                    if (!IsEvolutionBusy)
-                        FocusDragon(d, actor, Vector3.zero, 3f, 4.8f);
+                    if (nextSp.IsDualElement)
+                    {
+                        TriggerRareSwapCelebration(d, actor, nextSp);
+                    }
+                    else
+                    {
+                        actor.ShowFloatingText($"ĐỔI: {nextSp.Name}!", nextSp.AuraColor);
+                        if (!IsEvolutionBusy)
+                            FocusDragon(d, actor, Vector3.zero, 3f, 4.8f);
+                    }
                 }
                 FocusedDragonChanged?.Invoke(d);
                 DragonPersistence.SaveAll(players.Values);
                 int left = DragonCatalog.MaxFreeSwaps - d.freeSwapsUsed;
                 FeedMessage?.Invoke($"{d.nickname} đổi sang {nextSp.Name} (còn {left} lượt free)", nextSp.AuraColor);
-                AnnounceIfDualElement(d, nextSp);
+                AnnounceIfDualElement(d, nextSp, prioritizeNow: true);
             }
             else
             {
@@ -980,7 +1043,12 @@ namespace TikTokLiveGame
                 DragonCatalog.RecalculateFromKeptTotalExp(d, keptExp);
                 BannerMessage?.Invoke($"ĐỔI GIỐNG! {d.nickname} hóa thân {nextSp.Name} (giữ 50% EXP -> Lv.{d.level})");
                 FeedMessage?.Invoke($"{d.nickname} đổi giống -> {nextSp.Name} (Lv.{d.level})", nextSp.AuraColor);
-                AnnounceIfDualElement(d, nextSp);
+                if (nextSp.IsDualElement && actors.TryGetValue(d.userId, out DragonActor swapActor) && swapActor != null)
+                {
+                    swapActor.RefreshVisuals();
+                    TriggerRareSwapCelebration(d, swapActor, nextSp);
+                }
+                AnnounceIfDualElement(d, nextSp, prioritizeNow: nextSp.IsDualElement);
             }
 
             // Check Breakthrough (5 lvls <10, 2 lvls <20, 1 lvl >=20)
@@ -1088,13 +1156,36 @@ namespace TikTokLiveGame
             CheckTop5Overtake();
         }
 
-        private void AnnounceIfDualElement(DragonPlayerData d, DragonSpecies sp)
+        private void TriggerRareSwapCelebration(DragonPlayerData d, DragonActor actor, DragonSpecies sp)
+        {
+            if (d == null || actor == null || sp == null) return;
+
+            actor.ShowFloatingText($"Chúc Mừng Nhận {sp.Name}!", new Color(1f, 0.88f, 0.22f), 5.0f, belowFeet: true, blink: true);
+            DragonSfxPlayer.Instance?.PlayVipGift(0.55f);
+            PkBattleVfx.Instance?.VictoryBurst(actor.VisualCenter, sp.AuraColor);
+
+            if (!IsEvolutionBusy)
+            {
+                const float focusDuration = 5.0f;
+                singleFocusSpotlightActive = true;
+                singleFocusSpotlightUntil = Time.unscaledTime + focusDuration;
+                SetSpotlight(d.userId);
+                SetFocusedOrder(focusDuration, d.userId);
+                FocusDragon(d, actor, new Vector3(0f, 0.35f, 0f), focusDuration, 4.6f);
+                FocusedDragonChanged?.Invoke(d);
+            }
+        }
+
+        private void AnnounceIfDualElement(DragonPlayerData d, DragonSpecies sp, bool prioritizeNow = false)
         {
             if (d == null || sp == null || !sp.IsDualElement) return;
             string els = DragonCatalog.FormatElements(sp);
             BannerMessage?.Invoke($"RỒNG HIẾM SONG HỆ! {DragonNameFilter.MaskBanned(d.nickname)} triệu hồi {sp.Name} [{els}]!");
-            DragonVoicePlayer.Instance?.Say(
-                $"Xin chúc mừng {DragonNameFilter.SpeakableName(d.nickname)} nhân phẩm cực đỉnh! Đã nhận được rồng hiếm song hệ {sp.Name}, mang sức mạnh {els}!", true);
+            string voiceLine = $"Xin chúc mừng {DragonNameFilter.SpeakableName(d.nickname)} nhân phẩm cực đỉnh! Đã nhận được rồng hiếm song hệ {sp.Name}, mang sức mạnh {els}!";
+            if (prioritizeNow && !IsEvolutionBusy)
+                DragonVoicePlayer.Instance?.InterruptAndSay(voiceLine);
+            else
+                DragonVoicePlayer.Instance?.Say(voiceLine, true);
         }
 
         private void EnqueueEvolution(string userId)
@@ -1228,7 +1319,11 @@ namespace TikTokLiveGame
             if (actor == null) return;
             cameraController?.FocusOn(actor.transform, offset, duration, orthoSize);
             if (d != null)
+            {
                 SetFocusedOrder(duration, d.userId);
+                int tier = DragonCatalog.GetTierForLevel(d.level);
+                DragonSfxPlayer.Instance?.PlayDragonMove(d.speciesId, tier, 0.36f);
+            }
         }
 
         private void SetFocusedOrder(float duration, params string[] userIds)
@@ -1580,7 +1675,8 @@ namespace TikTokLiveGame
             float lastSkillSfxAt = -1f;
             float lastHitSfxAt = -1f;
 
-            // Initial wide framing on the giant Boss & scattered dragons
+            // Initial wide framing on the giant Boss & scattered dragons (lock out roam/wide-rest camera drift)
+            cameraController?.SetBossLock(true, bossCenter, 13.8f);
             cameraController?.FocusOn(bossCenter, 7.5f, 13.8f);
 
             while (bossHp > 0 && activeBossActor != null)
@@ -1714,6 +1810,10 @@ namespace TikTokLiveGame
                         DragonSpecies pickedSp = DragonCatalog.GetSpecies(picked.speciesId);
                         pickedActor.FaceWorldPoint(bossCenter);
                         activeBossActor.BossTurnToward(pickedActor.transform.position);
+                        singleFocusSpotlightActive = true;
+                        singleFocusSpotlightUntil = Time.unscaledTime + holdDur;
+                        SetSpotlight(picked.userId);
+                        activeBossActor.SetFocusedOrder(false);
                         FocusDragon(picked, pickedActor, new Vector3(0f, 0.35f, 0f), holdDur, 5.6f);
                         FocusedDragonChanged?.Invoke(picked);
                     }
@@ -1766,7 +1866,7 @@ namespace TikTokLiveGame
 
                     // Camera was already pre-focused onto pendingSpotlightCasterUid ~0.9s before cast -> fire full spotlight VFX right on cue!
                     bool doSpotlightFocus = p.userId == pendingSpotlightCasterUid;
-                    bool doBgVfx = !doSpotlightFocus && (elapsed - lastBgSkillVfxAt >= 1.15f);
+                    bool doBgVfx = !doSpotlightFocus && (elapsed - lastBgSkillVfxAt >= 0.24f);
 
                     if (doSpotlightFocus)
                     {
@@ -1793,8 +1893,8 @@ namespace TikTokLiveGame
                     {
                         lastBgSkillVfxAt = elapsed;
                         striker.PlayGiftBurst();
-                        float impactDelay = vfx.CastElementSkill(moveEl, striker, activeBossActor, isAdv);
-                        if (Time.unscaledTime - lastSkillSfxAt >= 0.9f)
+                        float impactDelay = vfx.CastElementSkill(moveEl, striker, activeBossActor, false);
+                        if (Time.unscaledTime - lastSkillSfxAt >= 0.65f)
                         {
                             lastSkillSfxAt = Time.unscaledTime;
                             DragonSfxPlayer.Instance?.PlayElementSkill(moveEl, 0.16f);
@@ -1916,6 +2016,12 @@ namespace TikTokLiveGame
             pendingBossBuffVoices.Clear();
             RefreshBossDamageBoard(damageByUser);
 
+            foreach (DragonActor actor in actors.Values)
+            {
+                if (actor != null)
+                    actor.UpdateBossSkillCooldownHud(false);
+            }
+
             if (bossHp <= 0 && ActiveBossState != null)
             {
                 const float honorDuration = 30f;
@@ -2029,6 +2135,7 @@ namespace TikTokLiveGame
                 }
             }
             ClearSpotlight();
+            cameraController?.SetBossLock(false);
             ActiveBossState = null;
             nextBossAt = Time.unscaledTime + BossIntervalSeconds;
             DragonPersistence.SaveAll(players.Values);
@@ -2105,6 +2212,10 @@ namespace TikTokLiveGame
                 ActiveBossState.RageFlashUntil = Time.unscaledTime + 2.6f;
 
             // Zoom out wide so everyone sees the colossal map-wide Rage Ultimate
+            singleFocusSpotlightActive = false;
+            ClearSpotlight();
+            if (activeBossActor != null)
+                activeBossActor.SetFocusedOrder(true);
             wideViewResumeAt = Mathf.Max(wideViewResumeAt, elapsed + 4.4f);
             nextSpotlightCastAt = Mathf.Max(nextSpotlightCastAt, elapsed + 4.8f);
             cameraController?.FocusOn(bossCenter, 4.4f, 14.6f);
@@ -2278,6 +2389,11 @@ namespace TikTokLiveGame
             lastFocusedUid = entry.UserId;
             casterUserId = entry.UserId;
             holdSeconds = Mathf.Max(4.0f, curRem + 2.6f);
+            singleFocusSpotlightActive = true;
+            singleFocusSpotlightUntil = Time.unscaledTime + holdSeconds;
+            SetSpotlight(target.userId);
+            if (activeBossActor != null)
+                activeBossActor.SetFocusedOrder(false);
             FocusDragon(target, targetActor, new Vector3(0f, 0.38f, 0f), holdSeconds, 5.4f);
             FocusedDragonChanged?.Invoke(target);
 
@@ -2468,13 +2584,22 @@ namespace TikTokLiveGame
             Vector3 stagePos = center + new Vector3(offsetX, -0.15f, 0f);
             heroActor.SetActorVisible(true);
             heroActor.SetPkArenaPose(stagePos, faceRight, holdSeconds);
-            heroActor.MoveToPkCenter(stagePos, 1.55f);
+            // Keep high-level dragons at 1.0x (only slightly boost tiny Lv.1-9 dragons) so they never overflow the screen
+            int lv = heroData != null ? heroData.level : (heroActor.Data != null ? heroActor.Data.level : 1);
+            float honorScaleMult = lv < 10 ? 1.25f : (lv < 20 ? 1.10f : 1.0f);
+            heroActor.MoveToPkCenter(stagePos, honorScaleMult);
             heroActor.PlayGiftBurst();
+
+            float s = heroActor.VisualScale;
+            float camAspect = Camera.main != null ? Mathf.Max(0.45f, Camera.main.aspect) : 9f / 16f;
+            float orthoFromW = (s * 1.85f) / (2f * 0.76f * camAspect);
+            float orthoFromH = (s * 2.15f) / (2f * 0.62f);
+            float fitOrtho = Mathf.Clamp(Mathf.Max(orthoFromW, orthoFromH), 4.6f, 10.5f);
 
             string uid = heroData != null ? heroData.userId : (heroActor.Data != null ? heroActor.Data.userId : "");
             SetSpotlight(uid);
             SetFocusedOrder(holdSeconds, uid);
-            cameraController?.FocusOn(heroActor.transform, new Vector3(0f, 0.38f, 0f), holdSeconds, 4.9f);
+            cameraController?.FocusOn(heroActor.transform, new Vector3(0f, s * 0.14f, 0f), holdSeconds, fitOrtho);
             if (heroData != null)
                 FocusedDragonChanged?.Invoke(heroData);
         }
@@ -2496,6 +2621,7 @@ namespace TikTokLiveGame
             }
             ClearSpotlight();
             ClearFocusedOrder();
+            cameraController?.SetBossLock(false);
             cameraController?.ReleaseFocus();
             FocusedDragonChanged?.Invoke(null);
         }
@@ -2600,9 +2726,9 @@ namespace TikTokLiveGame
                 Vector3 leftPos = bossCenter + new Vector3(-2.6f, -0.15f, 0f);
                 Vector3 rightPos = bossCenter + new Vector3(2.6f, -0.15f, 0f);
                 top1HeroActor.SetPkArenaPose(leftPos, true, 20f);
-                top1HeroActor.MoveToPkCenter(leftPos, 1.45f);
+                top1HeroActor.MoveToPkCenter(leftPos, 1.0f);
                 killerHeroActor.SetPkArenaPose(rightPos, false, 20f);
-                killerHeroActor.MoveToPkCenter(rightPos, 1.45f);
+                killerHeroActor.MoveToPkCenter(rightPos, 1.0f);
             }
 
             if (ActiveBossState != null && top1Player != null)

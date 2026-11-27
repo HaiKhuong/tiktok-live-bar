@@ -25,7 +25,9 @@ namespace TikTokLiveGame
         private AudioClip skillAmClip;
         private AudioClip skillPhongClip;
         private float lastRoarAt = -10f;
+        private float lastMoveSfxAt = -10f;
         private int lastPkPunchIndex = -1;
+        private readonly System.Collections.Generic.Dictionary<string, AudioClip> moveClips = new();
 
         private void Awake()
         {
@@ -160,6 +162,26 @@ namespace TikTokLiveGame
             float gain = element == DragonElement.Dia ? 0.78f : 1f;
             source.pitch = Random.Range(0.97f, 1.03f);
             source.PlayOneShot(clip, Mathf.Clamp01(volume * gain));
+            return true;
+        }
+
+        public bool PlayDragonMove(string speciesId, int tier = 1, float volume = 0.36f)
+        {
+            if (source == null || string.IsNullOrEmpty(speciesId)) return false;
+            if (Time.unscaledTime - lastMoveSfxAt < 1.6f) return false;
+
+            string key = $"{speciesId}_tier{tier}";
+            if (!moveClips.TryGetValue(key, out AudioClip clip))
+            {
+                clip = Resources.Load<AudioClip>($"Audio/sfx_move_{speciesId}_tier{tier}")
+                       ?? Resources.Load<AudioClip>($"Audio/sfx_move_{speciesId}");
+                moveClips[key] = clip;
+            }
+            if (clip == null) return false;
+
+            lastMoveSfxAt = Time.unscaledTime;
+            source.pitch = Random.Range(0.97f, 1.03f);
+            source.PlayOneShot(clip, Mathf.Clamp01(volume));
             return true;
         }
     }

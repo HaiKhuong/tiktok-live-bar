@@ -54,6 +54,8 @@ namespace TikTokLiveGame
         private float burstUntil;
         private float floatingTextUntil;
         private bool floatingTextBelowFeet;
+        private bool floatingTextBlink;
+        private Color floatingTextBaseColor = Color.yellow;
         private float freezeMoveUntil;
         private bool pkOverrideActive;
         private Vector3 pkOverridePos;
@@ -66,6 +68,7 @@ namespace TikTokLiveGame
         private Vector3? bossLookTarget;
         private int lastShownCdTenths = -1;
         private string loadedSpriteKey;
+        private DragonQualityTier targetQualityTier = DragonQualityTier.Sd;
 
         // PK combat animation state (applied as a local offset on visualRoot)
         private float dashStartAt = -10f;
@@ -83,14 +86,23 @@ namespace TikTokLiveGame
             (visualRoot != null ? visualRoot.position : transform.position) + new Vector3(0f, VisualScale * 0.42f, 0f);
         public bool FacingRight => dragonRenderer != null && dragonRenderer.flipX;
         public bool IsWorldBoss => isWorldBoss;
+        public bool IsDimmed => isDimmed;
 
-        /// <summary>Random point spread over the dragon body (wide spread on the giant World Boss).</summary>
+        /// <summary>Random point spread over the dragon body, including feet/ground level on the giant World Boss.</summary>
         public Vector3 GetRandomHitPoint()
         {
             float s = VisualScale;
-            Vector2 r = Random.insideUnitCircle;
             if (isWorldBoss)
-                return VisualCenter + new Vector3(r.x * s * 0.36f, r.y * s * 0.28f, 0f);
+            {
+                Vector3 basePos = visualRoot != null ? visualRoot.position : transform.position;
+                float rx = Random.Range(-0.38f, 0.38f) * s;
+                // Include feet/claws/ground zone (-0.05..0.22*s) as well as torso/head/wings (0.22..0.68*s)
+                float ry = (Random.value < 0.38f
+                    ? Random.Range(-0.05f, 0.22f)
+                    : Random.Range(0.22f, 0.68f)) * s;
+                return basePos + new Vector3(rx, ry, 0f);
+            }
+            Vector2 r = Random.insideUnitCircle;
             return VisualCenter + new Vector3(r.x * s * 0.14f, r.y * s * 0.12f, 0f);
         }
 
@@ -175,9 +187,12 @@ namespace TikTokLiveGame
             dragonRenderer = dragonObj.AddComponent<SpriteRenderer>();
             dragonRenderer.sortingOrder = 10;
             flipbook = dragonObj.AddComponent<SpriteFlipbook>();
-            int initialTier = Mathf.Max(0, Data.level / 10);
-            loadedSpriteKey = $"{Data.speciesId}_tier{initialTier}";
-            flipbook.SetFrames(DragonSpriteLibrary.GetDragonFrames(Data.speciesId, initialTier), 16f);
+            int initialTier = DragonCatalog.GetTierForLevel(Data.level);
+            DragonQualityTier initQ = GetEffectiveQualityForTier(initialTier);
+            loadedSpriteKey = $"{Data.speciesId}_tier{initialTier}_{initQ}";
+            flipbook.SetFrames(
+                DragonSpriteLibrary.GetDragonFrames(Data.speciesId, initialTier, initQ),
+                DragonSpriteLibrary.GetRecommendedFps(Data.speciesId, initialTier));
 
             GameObject avatarObj = new("Avatar");
             avatarObj.transform.SetParent(transform, false);
@@ -498,6 +513,29 @@ namespace TikTokLiveGame
             });
         }
 
+        private DragonQualityTier GetEffectiveQualityForTier(int tier)
+        {
+            if (isWorldBoss) return DragonQualityTier.Hd;
+            if (tier >= 3)
+                return (targetQualityTier == DragonQualityTier.Uhd && DragonSpriteLibrary.IsUltraHdMode)
+                    ? DragonQualityTier.Uhd
+                    : DragonQualityTier.Hd;
+            return targetQualityTier == DragonQualityTier.Sd ? DragonQualityTier.Sd : DragonQualityTier.Hd;
+        }
+
+        public void SetQualityTier(DragonQualityTier quality)
+        {
+            if (targetQualityTier == quality) return;
+            targetQualityTier = quality;
+            ReloadSpriteFrames();
+        }
+
+        public void ReloadSpriteFrames()
+        {
+            loadedSpriteKey = null;
+            RefreshVisuals();
+        }
+
         public void RefreshVisuals()
         {
             if (Data == null) return;
@@ -505,12 +543,17 @@ namespace TikTokLiveGame
             DragonEvolutionStage stage = DragonCatalog.GetEvolutionStage(Data.level);
             SkState skState = DragonCatalog.GetSkState(Data.sk);
 
-            int tier = Mathf.Max(0, Data.level / 10);
-            string nextKey = $"{Data.speciesId}_tier{tier}";
+            int tier = DragonCatalog.GetTierForLevel(Data.level);
+            DragonQualityTier q = GetEffectiveQualityForTier(tier);
+            string nextKey = $"{Data.speciesId}_tier{tier}_{q}";
             if (loadedSpriteKey != nextKey)
             {
+                bool sameTierSwap = !string.IsNullOrEmpty(loadedSpriteKey) && loadedSpriteKey.StartsWith($"{Data.speciesId}_tier{tier}_");
                 loadedSpriteKey = nextKey;
-                flipbook.SetFrames(DragonSpriteLibrary.GetDragonFrames(Data.speciesId, tier), 16f);
+                flipbook.SetFrames(
+                    DragonSpriteLibrary.GetDragonFrames(Data.speciesId, tier, q),
+                    DragonSpriteLibrary.GetRecommendedFps(Data.speciesId, tier),
+                    preserveStride: sameTierSwap);
             }
 
             float stageBonus = stage switch
@@ -547,9 +590,10 @@ namespace TikTokLiveGame
                 hungryBubbleObj.SetActive(!pkOverrideActive && skState == SkState.Exhausted && (visualRoot == null || visualRoot.gameObject.activeSelf));
             }
 
+            Color baseTint = DragonSpriteLibrary.UsesCustomTierSheet(Data.speciesId, tier) ? Color.white : species.BodyTint;
             dragonRenderer.color = skState == SkState.Exhausted
-                ? Color.Lerp(species.BodyTint, Color.gray, 0.6f)
-                : species.BodyTint;
+                ? Color.Lerp(baseTint, Color.gray, 0.6f)
+                : baseTint;
 
             if (auraRenderer != null)
             {
@@ -620,9 +664,11 @@ namespace TikTokLiveGame
             }
         }
 
-        public void ShowFloatingText(string text, Color color, float duration = 2.4f, bool belowFeet = false)
+        public void ShowFloatingText(string text, Color color, float duration = 2.4f, bool belowFeet = false, bool blink = false)
         {
             floatingTextBelowFeet = belowFeet;
+            floatingTextBlink = blink;
+            floatingTextBaseColor = color;
             float scale = visualRoot != null ? visualRoot.localScale.x : 1.2f;
             float yPos = belowFeet ? (-scale * 0.36f - 0.22f) : (scale * 1.02f + 1.36f);
             floatingText.transform.localPosition = new Vector3(0f, yPos, 0f);
@@ -961,14 +1007,15 @@ namespace TikTokLiveGame
                 return;
             }
 
-            float readyRatio = totalCdSec > 0.05f ? Mathf.Clamp01(1f - remainingSec / totalCdSec) : 1f;
-            Color fillCol = readyRatio >= 0.98f
+            float remRatio = totalCdSec > 0.05f ? Mathf.Clamp01(remainingSec / totalCdSec) : 0f;
+            Color fillCol = remRatio <= 0.15f
                 ? new Color(1f, 0.88f, 0.25f, 1f)
                 : new Color(0.22f, 0.85f, 1f, 1f);
 
             bossSkillCircleProps ??= new MaterialPropertyBlock();
-            bossSkillCircleProps.SetFloat("_Progress", Mathf.Max(0.02f, readyRatio));
+            bossSkillCircleProps.SetFloat("_Progress", remRatio);
             bossSkillCircleProps.SetColor("_Color", fillCol);
+            bossSkillCircleProps.SetColor("_BgColor", new Color(0f, 0f, 0f, 0f));
             bossSkillCircleRenderer.SetPropertyBlock(bossSkillCircleProps);
         }
 
@@ -1142,6 +1189,7 @@ namespace TikTokLiveGame
             victoryScaleMult = 1f;
             lastShownCdTenths = -1;
             SetPkHud(false);
+            UpdateBossSkillCooldownHud(false);
             HomePosition = transform.position;
             RefreshVisuals();
         }
@@ -1238,11 +1286,22 @@ namespace TikTokLiveGame
                     floatingText.gameObject.SetActive(false);
                     floatingText.transform.localScale = Vector3.one;
                     floatingTextBelowFeet = false;
+                    floatingTextBlink = false;
                 }
-                else if (floatingTextBelowFeet)
+                else
                 {
-                    float zoom = 1.0f + Mathf.Sin(Time.time * 7.5f) * 0.24f;
-                    floatingText.transform.localScale = Vector3.one * zoom;
+                    if (floatingTextBelowFeet)
+                    {
+                        float zoom = 1.0f + Mathf.Sin(Time.time * 7.5f) * 0.24f;
+                        floatingText.transform.localScale = Vector3.one * zoom;
+                    }
+                    if (floatingTextBlink)
+                    {
+                        float blinkWave = 0.5f + 0.5f * Mathf.Sin(Time.unscaledTime * 14f);
+                        Color c = Color.Lerp(floatingTextBaseColor, Color.white, blinkWave);
+                        c.a = blinkWave > 0.25f ? 1f : 0.22f;
+                        floatingText.color = c;
+                    }
                 }
             }
 

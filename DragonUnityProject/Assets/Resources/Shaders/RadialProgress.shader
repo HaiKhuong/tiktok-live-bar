@@ -4,7 +4,7 @@ Shader "Custom/RadialProgress"
     {
         _Progress ("Progress", Range(0, 1)) = 1.0
         _Color ("Fill Color", Color) = (0.22, 0.85, 1.0, 1.0)
-        _BgColor ("Background Color", Color) = (0.06, 0.08, 0.14, 0.92)
+        _BgColor ("Background Color", Color) = (0.0, 0.0, 0.0, 0.0)
     }
     SubShader
     {
@@ -61,13 +61,12 @@ Shader "Custom/RadialProgress"
                 float normAngle = frac(angle / 6.28318530718);
 
                 float ringMask = smoothstep(0.30, 0.38, r) * smoothstep(0.90, 0.82, r);
-                float borderMask = smoothstep(0.84, 0.88, r) * smoothstep(0.98, 0.92, r);
-                float fillMask = step(normAngle, _Progress) * ringMask;
+                float fillMask = (_Progress > 0.001 ? step(normAngle, _Progress) : 0.0) * ringMask;
 
                 fixed4 col = _BgColor;
                 col = lerp(col, _Color, fillMask);
-                col.rgb = lerp(col.rgb, fixed3(0.02, 0.03, 0.06), borderMask * 0.65);
                 col.a *= outerAlpha;
+                if (col.a <= 0.001) discard;
                 return col;
             }
             ENDCG

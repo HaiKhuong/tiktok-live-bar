@@ -22,6 +22,9 @@ namespace TikTokLiveGame
         private float shakeUntil;
         private float shakeDuration = 0.01f;
         private float shakeAmplitude;
+        private bool bossLocked;
+        private Vector3 bossLockCenter;
+        private float bossLockOrtho = 13.8f;
 
         private const float DefaultOrthoSize = 8.2f;
         private const float WideRestOrthoSize = 16.5f;
@@ -30,6 +33,7 @@ namespace TikTokLiveGame
 
         public event System.Action OnWideRestStarted;
         public bool IsFocused => Time.unscaledTime < focusUntil;
+        public Transform FocusedTarget => IsFocused ? followTarget : null;
         public bool IsInWideRest => Time.unscaledTime < wideRestUntil;
         public bool IsWideRestDue => Time.unscaledTime >= nextWideRestAt;
 
@@ -95,6 +99,17 @@ namespace TikTokLiveGame
             followOffset = Vector3.zero;
         }
 
+        public void SetBossLock(bool locked, Vector3 center = default, float orthoSize = 13.8f)
+        {
+            bossLocked = locked;
+            bossLockCenter = center;
+            bossLockOrtho = orthoSize;
+            if (locked)
+                wideRestUntil = 0f;
+            else
+                nextWideRestAt = Time.unscaledTime + 24f;
+        }
+
         public void ClearFocus()
         {
             focusUntil = 0f;
@@ -126,6 +141,13 @@ namespace TikTokLiveGame
                     Vector3 pos = followTarget.position + followOffset;
                     targetPos = new Vector3(pos.x, pos.y + verticalOffset, -10f);
                 }
+            }
+            else if (bossLocked)
+            {
+                followTarget = null;
+                targetOrthoSize = bossLockOrtho;
+                float verticalOffset = bossLockOrtho * FocusVerticalOffsetRatio;
+                targetPos = new Vector3(bossLockCenter.x, bossLockCenter.y + verticalOffset, -10f);
             }
             else
             {

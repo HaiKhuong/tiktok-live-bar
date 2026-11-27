@@ -8,7 +8,8 @@ namespace TikTokLiveGame.Editor
     {
         private void OnPreprocessTexture()
         {
-            if (!assetPath.StartsWith("Assets/Resources/Dragons/")) return;
+            if (!assetPath.StartsWith("Assets/Resources/Dragons/") &&
+                !assetPath.StartsWith("Assets/Resources/DragonsSD/")) return;
             TextureImporter importer = (TextureImporter)assetImporter;
             importer.textureType = TextureImporterType.Default;
             importer.npotScale = TextureImporterNPOTScale.None;
