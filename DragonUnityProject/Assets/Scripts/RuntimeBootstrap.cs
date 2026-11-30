@@ -47,7 +47,7 @@ namespace TikTokLiveGame
                 bgmObj.transform.SetParent(root.transform, false);
                 AudioSource bgmSource = bgmObj.AddComponent<AudioSource>();
                 bgmSource.clip = bgmClip;
-                bgmSource.volume = 0.2f;
+                bgmSource.volume = 0.07f;
                 bgmSource.loop = true;
                 bgmSource.spatialBlend = 0f;
                 bgmSource.playOnAwake = false;

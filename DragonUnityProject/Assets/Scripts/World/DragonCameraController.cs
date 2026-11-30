@@ -29,7 +29,8 @@ namespace TikTokLiveGame
         private const float DefaultOrthoSize = 8.2f;
         private const float WideRestOrthoSize = 16.5f;
         private const float FocusOrthoSize = 4.8f;
-        private const float FocusVerticalOffsetRatio = 0.32f;
+        private const float FocusVerticalOffsetRatio = 0.35f;
+        private const float BossVerticalOffsetRatio = 0.24f;
 
         public event System.Action OnWideRestStarted;
         public bool IsFocused => Time.unscaledTime < focusUntil;
@@ -146,7 +147,7 @@ namespace TikTokLiveGame
             {
                 followTarget = null;
                 targetOrthoSize = bossLockOrtho;
-                float verticalOffset = bossLockOrtho * FocusVerticalOffsetRatio;
+                float verticalOffset = bossLockOrtho * BossVerticalOffsetRatio;
                 targetPos = new Vector3(bossLockCenter.x, bossLockCenter.y + verticalOffset, -10f);
             }
             else
@@ -178,7 +179,12 @@ namespace TikTokLiveGame
                 }
             }
 
-            cam.orthographicSize = Mathf.Lerp(cam.orthographicSize, targetOrthoSize, Time.deltaTime * 2.4f);
+            float maxFitOrthoH = worldBounds.height > 0.1f ? worldBounds.height * 0.5f : 14f;
+            float maxFitOrthoW = worldBounds.width > 0.1f ? (worldBounds.width * 0.5f) / Mathf.Max(0.2f, cam.aspect) : 14f;
+            float maxSafeOrtho = Mathf.Max(2.0f, Mathf.Min(maxFitOrthoH, maxFitOrthoW) - 0.02f);
+            targetOrthoSize = Mathf.Min(targetOrthoSize, maxSafeOrtho);
+
+            cam.orthographicSize = Mathf.Min(Mathf.Lerp(cam.orthographicSize, targetOrthoSize, Time.deltaTime * 2.4f), maxSafeOrtho);
             float halfH = cam.orthographicSize;
             float halfW = halfH * cam.aspect;
 
@@ -191,6 +197,8 @@ namespace TikTokLiveGame
             float clampedY = minY <= maxY ? Mathf.Clamp(targetPos.y, minY, maxY) : 0f;
             Vector3 desired = new(clampedX, clampedY, -10f);
             basePos = Vector3.Lerp(basePos, desired, Time.deltaTime * 3.8f);
+            basePos.x = minX <= maxX ? Mathf.Clamp(basePos.x, minX, maxX) : 0f;
+            basePos.y = minY <= maxY ? Mathf.Clamp(basePos.y, minY, maxY) : 0f;
 
             Vector3 shake = Vector3.zero;
             float now = Time.unscaledTime;
@@ -200,7 +208,10 @@ namespace TikTokLiveGame
                 Vector2 r = Random.insideUnitCircle * (shakeAmplitude * k);
                 shake = new Vector3(r.x, r.y, 0f);
             }
-            transform.position = basePos + shake;
+            Vector3 finalPos = basePos + shake;
+            finalPos.x = minX <= maxX ? Mathf.Clamp(finalPos.x, minX, maxX) : 0f;
+            finalPos.y = minY <= maxY ? Mathf.Clamp(finalPos.y, minY, maxY) : 0f;
+            transform.position = finalPos;
         }
     }
 }

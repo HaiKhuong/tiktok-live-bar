@@ -14,20 +14,31 @@ namespace TikTokLiveGame
         Loi = 6
     }
 
+    public enum DragonTendency
+    {
+        Attack = 0,     // Tan cong
+        Balanced = 1,   // Can bang
+        Defense = 2     // Phong thu
+    }
+
     public enum DragonEvolutionStage
     {
-        AuLong = 0,     // Lv.1 - 9
-        ThieuLong = 1,  // Lv.10 - 19
-        CuLong = 2      // Lv.20+
+        AuLong = 0,     // Lv.1 - 19
+        ThieuLong = 1,  // Lv.20 - 39 (Trung nien)
+        CuLong = 2      // Lv.40 - 60 (Truong thanh; Lv.60 + Long Than aura)
     }
 
     public enum SkState
     {
-        Exhausted = 0,  // SK == 0 (-50% ATK, cannot initiate PK)
-        Normal = 1,     // 1 - 100
-        Excited = 2,    // 101 - 149 (+10% ATK - Hung phan)
-        Frenzied = 3,   // 150 - 199 (+25% ATK - Cuong no)
-        Awakened = 4    // >= 200 (+40% ATK + First Strike - Thuc tinh)
+        Exhausted = 0,  // SK == 0 (Khong chien dau)
+        Weak = 1,       // 1 - 19 (-20% HP, -20% ATK)
+        Tired = 2,      // 20 - 49 (-10% HP, -10% ATK)
+        Normal = 3,     // 50 - 100 (0% HP, 0% ATK)
+        Excited = 4,    // 101 - 199 (+5% HP, +3% ATK)
+        Strong = 5,     // 200 - 299 (+10% HP, +6% ATK)
+        Frenzied = 6,   // 300 - 399 (+15% HP, +9% ATK)
+        Fierce = 7,     // 400 - 499 (+20% HP, +12% ATK)
+        Awakened = 8    // 500 (+25% HP, +15% ATK)
     }
 
     public sealed class DragonSpecies
@@ -36,18 +47,27 @@ namespace TikTokLiveGame
         public string Name;
         public DragonElement Element;
         public DragonElement? SecondaryElement;
+        public DragonTendency Tendency;
         public Color BodyTint;
         public Color AuraColor;
 
         public bool IsDualElement => SecondaryElement.HasValue;
         public int RarityWeight => IsDualElement ? 1 : 2;
 
-        public DragonSpecies(string id, string name, DragonElement element, Color bodyTint, Color auraColor, DragonElement? secondaryElement = null)
+        public DragonSpecies(
+            string id,
+            string name,
+            DragonElement element,
+            Color bodyTint,
+            Color auraColor,
+            DragonElement? secondaryElement = null,
+            DragonTendency tendency = DragonTendency.Balanced)
         {
             Id = id;
             Name = name;
             Element = element;
             SecondaryElement = secondaryElement;
+            Tendency = tendency;
             BodyTint = bodyTint;
             AuraColor = auraColor;
         }
@@ -66,7 +86,8 @@ namespace TikTokLiveGame
         public int totalExpEarned = 0;
         public int sk = 100;
         public int freeSwapsUsed = 0;
-        public int unlockedCap = 5;
+        public string lastFreeSwapDate = "";
+        public int unlockedCap = 60;
         public int bonusHp = 0;
         public int bonusAtk = 0;
         public int breakthroughHp = 0;
@@ -76,11 +97,11 @@ namespace TikTokLiveGame
         public long lastActiveUnix = 0;
 
         [NonSerialized] public float LastPkTime = -999f;
-        [NonSerialized] public bool PendingPaidSwap = false;
         [NonSerialized] public float LastLikeRewardAt = -999f;
         [NonSerialized] public float LastFollowRewardAt = -999f;
         [NonSerialized] public float LastShareRewardAt = -999f;
         [NonSerialized] public float LastFindDragonAt = -999f;
+        [NonSerialized] public int PendingLikes = 0;
     }
 
     public sealed class PkOutcome

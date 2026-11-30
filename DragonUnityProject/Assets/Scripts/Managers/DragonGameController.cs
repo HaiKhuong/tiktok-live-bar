@@ -41,6 +41,7 @@ namespace TikTokLiveGame
         private Texture2D focusedCardTex;
         private Texture2D guideBoardTex;
         private Texture2D bossFrameTex;
+        private Texture2D gameLogoTex;
         private Texture2D bossBadgeBoardTex;
         private Texture2D bossMaskBodyTex;
         private Texture2D bossMaskCapTex;
@@ -52,6 +53,12 @@ namespace TikTokLiveGame
         private Texture2D bossFlashCapTex;
         private float top5BoardBottomY = 86f;
         private float guideBoardBottomY = 260f;
+        private GameObject worldFeedRoot;
+        private readonly TextMesh[] worldFeedLabels = new TextMesh[3];
+        private bool worldFeedVisible = true;
+        private float lastGuiScale = 1f;
+        private float lastGuiW = 540f;
+        private float lastGuiH = 960f;
 
         public void Initialize(TikTokWebSocketClient wsClient, DragonManager manager)
         {
@@ -102,7 +109,7 @@ namespace TikTokLiveGame
         private void AddFeed(string text, Color color)
         {
             feed.Add(new FeedItem { Text = text, Color = color, Time = Time.unscaledTime });
-            if (feed.Count > 7) feed.RemoveAt(0);
+            while (feed.Count > 3) feed.RemoveAt(0);
         }
 
         private void ShowBanner(string text)
@@ -126,14 +133,18 @@ namespace TikTokLiveGame
             GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1f));
             float w = Screen.width / scale;
             float h = Screen.height / scale;
+            lastGuiScale = scale;
+            lastGuiW = w;
+            lastGuiH = h;
 
             top5BoardBottomY = 86f;
+            bool inBossHonor = dragonManager != null &&
+                               dragonManager.ActiveBossState != null &&
+                               dragonManager.ActiveBossState.IsVictoryPhase &&
+                               dragonManager.ActiveBossState.HonorSpotlightActive;
+            worldFeedVisible = hudVisible && !inBossHonor;
             if (hudVisible)
             {
-                bool inBossHonor = dragonManager != null &&
-                                   dragonManager.ActiveBossState != null &&
-                                   dragonManager.ActiveBossState.IsVictoryPhase &&
-                                   dragonManager.ActiveBossState.HonorSpotlightActive;
                 DrawHeader(w);
                 if (!inBossHonor)
                     DrawTop5Board(w);
@@ -143,7 +154,6 @@ namespace TikTokLiveGame
                 DrawBossCountdownBoard(w, h);
                 DrawBossOverlay(w, h);
             }
-            DrawFeed(w);
             if (controlsVisible) DrawControls(w);
 
             if (Time.unscaledTime < bannerUntil && !string.IsNullOrEmpty(bannerText))
@@ -154,6 +164,24 @@ namespace TikTokLiveGame
 
         private void DrawHeader(float w)
         {
+            if (gameLogoTex != null)
+            {
+                float maxW = Mathf.Min(480f, w - 16f);
+                float maxH = 106f;
+                float aspect = gameLogoTex.width / (float)Mathf.Max(1, gameLogoTex.height);
+                float drawW = maxW;
+                float drawH = drawW / aspect;
+                if (drawH > maxH)
+                {
+                    drawH = maxH;
+                    drawW = drawH * aspect;
+                }
+                float x = (w - drawW) * 0.5f;
+                float y = 2f;
+                GUI.DrawTexture(new Rect(x, y, drawW, drawH), gameLogoTex, ScaleMode.ScaleToFit, true);
+                return;
+            }
+
             const int totalH = 68;
             Color topColor = new(1f, 0.90f, 0.15f);
             Color midColor = new(1f, 0.48f, 0.08f);
@@ -347,7 +375,12 @@ namespace TikTokLiveGame
 
         private void DrawBossCountdownBoard(float w, float h)
         {
-            if (bossBadgeBoardTex == null || dragonManager == null || dragonManager.IsBossModeActive || controlsVisible) return;
+            if (bossBadgeBoardTex == null || dragonManager == null || dragonManager.IsBossModeActive || dragonManager.IsPkActive || controlsVisible) return;
+
+            bool dimmedByOverlay = dragonManager.IsSpotlightOverlayActive;
+            Color prevGuiColor = GUI.color;
+            if (dimmedByOverlay)
+                GUI.color = new Color(0.32f, 0.32f, 0.32f, 0.92f);
 
             float boardW = Mathf.Min(128f, w * 0.24f);
             float boardH = boardW * (bossBadgeBoardTex.height / (float)bossBadgeBoardTex.width);
@@ -387,6 +420,7 @@ namespace TikTokLiveGame
                 normal = { textColor = textColor }
             };
             DrawBossShadowLabel(slotRect, countdownText, timerStyle);
+            GUI.color = prevGuiColor;
         }
 
         private void DrawBossOverlay(float w, float h)
@@ -417,7 +451,7 @@ namespace TikTokLiveGame
 
                 float honorW = Mathf.Min(420f, w - 20f);
                 float hx = (w - honorW) * 0.5f;
-                float honorH = boss.TwoDistinctHeroes ? 96f : 82f;
+                float honorH = 82f;
                 float hy = h - honorH - 14f;
                 GUI.Box(new Rect(hx, hy, honorW, honorH), GUIContent.none, panelStyle);
 
@@ -432,28 +466,18 @@ namespace TikTokLiveGame
 
                 if (boss.TwoDistinctHeroes)
                 {
-                    float colW = (honorW - 24f) * 0.5f;
-                    Rect leftBox = new(hx + 8f, hy + 28f, colW, 60f);
-                    Rect rightBox = new(hx + 16f + colW, hy + 28f, colW, 60f);
-                    Color prevGui = GUI.color;
-                    GUI.color = boss.ActiveHonorSlot == 2 ? new Color(1f, 1f, 1f, 0.52f) : Color.white;
-                    GUI.Box(leftBox, GUIContent.none, panelStyle);
-                    GUI.color = boss.ActiveHonorSlot == 1 ? new Color(1f, 1f, 1f, 0.52f) : Color.white;
-                    GUI.Box(rightBox, GUIContent.none, panelStyle);
-                    GUI.color = prevGui;
+                    bool showKiller = boss.ActiveHonorSlot == 2;
+                    string roleTitle = showKiller ? "ĐỒ LONG — NGƯỜI KILL BOSS" : "CHIẾN THẦN — TOP 1 SÁT THƯƠNG";
+                    string heroName = showKiller ? boss.KillerNickname : boss.Top1Nickname;
+                    string heroSummary = showKiller ? boss.KillerSummary : boss.Top1Summary;
+                    Color titleCol = showKiller ? new Color(0.45f, 0.95f, 1f) : new Color(1f, 0.86f, 0.25f);
 
-                    GUIStyle roleStyle1 = new(smallStyle) { fontSize = 11, alignment = TextAnchor.MiddleCenter, normal = { textColor = new Color(1f, 0.86f, 0.25f) } };
-                    GUIStyle roleStyle2 = new(smallStyle) { fontSize = 11, alignment = TextAnchor.MiddleCenter, normal = { textColor = new Color(0.45f, 0.95f, 1f) } };
-                    GUIStyle heroNameStyle = new(labelStyle) { fontSize = 13, alignment = TextAnchor.MiddleCenter, clipping = TextClipping.Clip, normal = { textColor = Color.white } };
-                    GUIStyle subStyle = new(smallStyle) { fontSize = 10, alignment = TextAnchor.MiddleCenter, clipping = TextClipping.Clip, normal = { textColor = new Color(0.65f, 1f, 0.78f) } };
-
-                    GUI.Label(new Rect(leftBox.x + 4f, leftBox.y + 3f, leftBox.width - 8f, 16f), "TOP 1 SÁT THƯƠNG", roleStyle1);
-                    GUI.Label(new Rect(leftBox.x + 4f, leftBox.y + 20f, leftBox.width - 8f, 20f), boss.Top1Nickname, heroNameStyle);
-                    GUI.Label(new Rect(leftBox.x + 4f, leftBox.y + 40f, leftBox.width - 8f, 16f), boss.Top1Summary, subStyle);
-
-                    GUI.Label(new Rect(rightBox.x + 4f, rightBox.y + 3f, rightBox.width - 8f, 16f), "NGƯỜI KILL BOSS", roleStyle2);
-                    GUI.Label(new Rect(rightBox.x + 4f, rightBox.y + 20f, rightBox.width - 8f, 20f), boss.KillerNickname, heroNameStyle);
-                    GUI.Label(new Rect(rightBox.x + 4f, rightBox.y + 40f, rightBox.width - 8f, 16f), boss.KillerSummary, subStyle);
+                    GUIStyle heroTitleStyle = new(labelStyle) { fontSize = 14, alignment = TextAnchor.MiddleCenter, normal = { textColor = titleCol } };
+                    GUIStyle heroSubStyle = new(smallStyle) { fontSize = 11, alignment = TextAnchor.MiddleCenter, normal = { textColor = new Color(0.55f, 1f, 0.78f) } };
+                    GUI.Label(new Rect(hx + 10f, hy + 28f, honorW - 20f, 24f),
+                        $"{roleTitle}: {heroName}", heroTitleStyle);
+                    GUI.Label(new Rect(hx + 10f, hy + 53f, honorW - 20f, 20f),
+                        heroSummary, heroSubStyle);
                 }
                 else
                 {
@@ -474,7 +498,7 @@ namespace TikTokLiveGame
 
             if (bossFrameTex != null)
             {
-                float frameW = Mathf.Min(430f, w - 16f);
+                float frameW = Mathf.Min(440f, w - 14f);
                 float frameH = frameW * (bossFrameTex.height / (float)bossFrameTex.width);
                 float fx = (w - frameW) * 0.5f;
                 float fy = h - frameH - 8f;
@@ -517,15 +541,6 @@ namespace TikTokLiveGame
                     Texture2D rCap = flashOn ? bossFlashCapTex : bossRageCapTex;
                     DrawRightRoundedBar(rageRect, rageRatio, rBody, rCap);
                 }
-
-                string rageStr = flashing
-                    ? "CUỒNG NỘ! (-20 SK)"
-                    : $"{Mathf.RoundToInt(rageRatio * 100f)}% (-20 SK)";
-                GUIStyle rageStyle = new(barStyle)
-                {
-                    normal = { textColor = flashing ? new Color(1f, 0.96f, 0.55f) : Color.white }
-                };
-                DrawBossShadowLabel(rageRect, rageStr, rageStyle);
                 return;
             }
 
@@ -549,17 +564,6 @@ namespace TikTokLiveGame
                 : Color.Lerp(new Color(0.78f, 0.26f, 0.95f), new Color(1f, 0.50f, 0.12f), rageRatio);
             Rect rageBarRect = new(x + 14f, y + 50f, panelW - 28f, 17f);
             DrawRoundedBar(rageBarRect, rageRatio, rageCol);
-
-            string rageLabel = flashing
-                ? "🔥 CUỒNG NỘ BÙNG NỔ! (-20 SK TOÀN BẢN ĐỒ)"
-                : $"⚡ TÍCH NỘ: {Mathf.RoundToInt(rageRatio * 100f)}% (Đầy nộ: -20 SK)";
-            GUIStyle rageTextStyle = new(smallStyle)
-            {
-                fontSize = 10,
-                alignment = TextAnchor.MiddleCenter,
-                normal = { textColor = flashing ? new Color(1f, 0.98f, 0.78f) : Color.white }
-            };
-            GUI.Label(rageBarRect, rageLabel, rageTextStyle);
         }
 
         private static void DrawBossShadowLabel(Rect rect, string text, GUIStyle style)
@@ -689,11 +693,12 @@ namespace TikTokLiveGame
                 Rect skRect = new(cx + fcW * 0.290f, cy + fcH * 0.713f, fcW * 0.485f, fcH * 0.078f);
                 DrawRoundedBar(skRect, skRatio, skCol);
 
-                Color expCol = focusedDragon.level >= focusedDragon.unlockedCap
+                bool isMaxLv = focusedDragon.level >= DragonCatalog.MaxLevel;
+                Color expCol = isMaxLv
                     ? new Color(1f, 0.82f, 0.18f)
                     : new Color(0.20f, 0.75f, 1f);
                 Rect expRect = new(cx + fcW * 0.163f, cy + fcH * 0.875f, fcW * 0.650f, fcH * 0.088f);
-                DrawRoundedBar(expRect, expRatio, expCol);
+                DrawRoundedBar(expRect, isMaxLv ? 1f : expRatio, expCol);
 
                 GUI.color = Color.white;
                 GUIStyle pillText = new(smallStyle) { fontSize = 14, alignment = TextAnchor.MiddleCenter, clipping = TextClipping.Clip, wordWrap = false };
@@ -701,12 +706,12 @@ namespace TikTokLiveGame
                 GUI.Label(new Rect(cx + fcW * 0.805f, cy + fcH * 0.713f, fcW * 0.125f, fcH * 0.088f),
                     $"{focusedDragon.sk}%", pillText);
                 GUI.Label(new Rect(cx + fcW * 0.820f, cy + fcH * 0.872f, fcW * 0.125f, fcH * 0.088f),
-                    $"{Mathf.RoundToInt(expRatio * 100f)}%", pillText);
+                    isMaxLv ? "MAX" : $"{Mathf.RoundToInt(expRatio * 100f)}%", pillText);
 
                 GUIStyle expOverlay = new(smallStyle) { fontSize = 12, alignment = TextAnchor.MiddleCenter, clipping = TextClipping.Clip, wordWrap = false };
                 expOverlay.normal.textColor = Color.white;
                 GUI.Label(new Rect(expRect.x, expRect.y - 1f, expRect.width, expRect.height + 2f),
-                    $"{focusedDragon.exp}/{expNext}", expOverlay);
+                    isMaxLv ? "MAX LEVEL" : $"{focusedDragon.exp}/{expNext}", expOverlay);
                 return;
             }
 
@@ -747,8 +752,9 @@ namespace TikTokLiveGame
 
             GUI.Label(new Rect(x + 12f, y4, innerW, h4), line4, wrapSmall);
             GUI.DrawTexture(new Rect(x + 12f, expBarY, innerW, 6f), skBackTex);
-            expRatio = Mathf.Clamp01((float)focusedDragon.exp / Mathf.Max(1, expNext));
-            GUI.color = focusedDragon.level >= focusedDragon.unlockedCap ? new Color(1f, 0.85f, 0.2f) : new Color(0.22f, 0.78f, 1f);
+            bool isMaxCardLv = focusedDragon.level >= DragonCatalog.MaxLevel;
+            expRatio = isMaxCardLv ? 1f : Mathf.Clamp01((float)focusedDragon.exp / Mathf.Max(1, expNext));
+            GUI.color = isMaxCardLv ? new Color(1f, 0.85f, 0.2f) : new Color(0.22f, 0.78f, 1f);
             GUI.DrawTexture(new Rect(x + 12f, expBarY, innerW * expRatio, 6f), skFillTex);
             GUI.color = Color.white;
         }
@@ -759,7 +765,7 @@ namespace TikTokLiveGame
             if (pk == null || pk.Attacker == null || pk.Defender == null) return;
 
             float panelW = w - 28f;
-            float y = 262f;
+            float y = 228f;
             GUI.Box(new Rect(14f, y, panelW, 74f), GUIContent.none, panelStyle);
 
             DragonSpecies spA = DragonCatalog.GetSpecies(pk.Attacker.speciesId);
@@ -816,9 +822,9 @@ namespace TikTokLiveGame
             string[] lines =
             {
                 "nhanrong : Nhận rồng miễn phí",
-                "doirong : Đổi rồng (3 lượt <Lv.10)",
+                "doirong : Đổi rồng (3 lượt/ngày)",
                 "timrong : Tìm rồng của bạn",
-                "pk / pk <tên> : Tỷ thí (Khắc x1.25)",
+                "pk : Tỷ thí ngẫu nhiên (Khắc x1.25)",
                 "1đ: +1SK +2EXP | 100đ: +10SK +50EXP",
                 giftGuideLine
             };
@@ -948,20 +954,125 @@ namespace TikTokLiveGame
             }
         }
 
-        private void DrawFeed(float w)
+        private void LateUpdate()
         {
-            float feedW = Mathf.Min(236f, w * 0.45f);
-            float x = w - feedW - 8f;
-            float y = top5BoardBottomY + 8f;
-            for (int i = feed.Count - 1; i >= 0; i--)
+            UpdateWorldFeedDisplay();
+        }
+
+        private void EnsureWorldFeed()
+        {
+            Camera cam = Camera.main;
+            if (cam == null) return;
+            if (worldFeedRoot == null)
             {
-                GUIContent content = new(feed[i].Text);
-                float itemH = Mathf.Max(18f, feedStyle.CalcHeight(content, feedW));
-                GUI.color = feed[i].Color;
-                GUI.Label(new Rect(x, y, feedW, itemH), content, feedStyle);
-                y += itemH + 2f;
+                worldFeedRoot = new GameObject("WorldFeedBehindDragons");
+                worldFeedRoot.transform.SetParent(cam.transform, false);
+                worldFeedRoot.transform.localPosition = new Vector3(0f, 0f, 11.4f);
+
+                Font font = DragonSpriteLibrary.GetGameFont();
+                Material fontMat = font != null ? font.material : null;
+                for (int i = 0; i < worldFeedLabels.Length; i++)
+                {
+                    GameObject lineObj = new($"FeedLine_{i}");
+                    lineObj.transform.SetParent(worldFeedRoot.transform, false);
+                    TextMesh tm = lineObj.AddComponent<TextMesh>();
+                    if (font != null) tm.font = font;
+                    tm.fontSize = 34;
+                    tm.characterSize = 0.08f;
+                    tm.anchor = TextAnchor.UpperRight;
+                    tm.alignment = TextAlignment.Right;
+                    tm.richText = true;
+                    MeshRenderer mr = lineObj.GetComponent<MeshRenderer>();
+                    if (mr != null)
+                    {
+                        if (fontMat != null) mr.sharedMaterial = fontMat;
+                        mr.sortingOrder = 1; // Strictly below SpotlightOverlay (3) and DragonActor (10+)
+                    }
+                    worldFeedLabels[i] = tm;
+                }
             }
-            GUI.color = Color.white;
+            else if (worldFeedRoot.transform.parent != cam.transform)
+            {
+                worldFeedRoot.transform.SetParent(cam.transform, false);
+                worldFeedRoot.transform.localPosition = new Vector3(0f, 0f, 11.4f);
+            }
+        }
+
+        private void UpdateWorldFeedDisplay()
+        {
+            EnsureWorldFeed();
+            if (worldFeedRoot == null) return;
+            Camera cam = Camera.main;
+            if (cam == null || !worldFeedVisible || feed.Count == 0)
+            {
+                worldFeedRoot.SetActive(false);
+                return;
+            }
+            worldFeedRoot.SetActive(true);
+
+            float guiX = lastGuiW - 8f;
+            float guiY = top5BoardBottomY + 8f;
+
+            // Scale TextMesh characterSize proportionally to camera ortho size so screen size stays consistent
+            float worldPerGuiPx = (cam.orthographicSize * 2f) / Mathf.Max(1f, lastGuiH);
+            float charSize = worldPerGuiPx * 2.5f;
+
+            int shown = Mathf.Min(3, feed.Count);
+            for (int slot = 0; slot < 3; slot++)
+            {
+                TextMesh tm = worldFeedLabels[slot];
+                if (tm == null) continue;
+                if (slot >= shown)
+                {
+                    tm.gameObject.SetActive(false);
+                    continue;
+                }
+
+                FeedItem item = feed[feed.Count - 1 - slot];
+                string wrapped = WrapFeedText(item.Text, 34);
+                int lineCount = 1;
+                for (int c = 0; c < wrapped.Length; c++)
+                    if (wrapped[c] == '\n') lineCount++;
+
+                float screenX = guiX * lastGuiScale;
+                float screenY = Screen.height - guiY * lastGuiScale;
+                Vector3 worldPt = cam.ScreenToWorldPoint(new Vector3(screenX, screenY, 11.4f));
+                Vector3 localPt = cam.transform.InverseTransformPoint(worldPt);
+                localPt.z = 0f;
+
+                tm.gameObject.SetActive(true);
+                tm.transform.localPosition = localPt;
+                tm.characterSize = charSize;
+                tm.color = new Color(item.Color.r, item.Color.g, item.Color.b, 0.94f);
+                tm.text = wrapped;
+
+                guiY += lineCount * 15f + 5f;
+            }
+        }
+
+        private static string WrapFeedText(string text, int maxCharsPerLine)
+        {
+            if (string.IsNullOrEmpty(text) || text.Length <= maxCharsPerLine) return text ?? string.Empty;
+            System.Text.StringBuilder sb = new(text.Length + 8);
+            int lineLen = 0;
+            string[] words = text.Split(' ');
+            for (int i = 0; i < words.Length; i++)
+            {
+                string w = words[i];
+                if (lineLen > 0 && lineLen + 1 + w.Length > maxCharsPerLine)
+                {
+                    sb.Append('\n');
+                    lineLen = 0;
+                }
+                else if (lineLen > 0)
+                {
+                    sb.Append(' ');
+                    lineLen++;
+                }
+                sb.Append(w);
+                lineLen += w.Length;
+            }
+            return sb.ToString();
         }
 
         private void DrawControls(float w)
@@ -1095,6 +1206,7 @@ namespace TikTokLiveGame
             focusedCardTex = Resources.Load<Texture2D>("Banners/focused_dragon_card");
             guideBoardTex = Resources.Load<Texture2D>("Banners/guide_board");
             bossFrameTex = Resources.Load<Texture2D>("UI/BossFrame");
+            gameLogoTex = Resources.Load<Texture2D>("UI/GameLogo");
             bossBadgeBoardTex = Resources.Load<Texture2D>("Banners/boss_badge_board");
             BuildGlossyPillPair(
                 new Color(0.05f, 0.03f, 0.09f, 1f),

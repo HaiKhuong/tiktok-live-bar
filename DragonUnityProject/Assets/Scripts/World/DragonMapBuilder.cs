@@ -1,17 +1,21 @@
 using System;
+using System.IO;
 using UnityEngine;
 
 namespace TikTokLiveGame
 {
     public sealed class DragonMapBuilder : MonoBehaviour
     {
-        public const int GridCols = 8;
-        public const int GridRows = 8;
-        public const float TileWidth = 16.72f;
-        public const float TileHeight = 9.41f;
+        public const bool UseMergedSingleMap = false;
+        private const string MergedMapFileName = "world_map_v3.jpg";
 
-        private const int TilePxW = 192;
-        private const int TilePxH = 108;
+        public const int GridCols = 6;
+        public const int GridRows = 4;
+        public const float TileWidth = 50.16f / GridCols;
+        public const float TileHeight = 28.215f / GridRows;
+
+        private const int TilePxW = 256;
+        private const int TilePxH = 216;
         private const int WorldPxW = GridCols * TilePxW; // 1536
         private const int WorldPxH = GridRows * TilePxH; // 864
 
@@ -19,18 +23,67 @@ namespace TikTokLiveGame
 
         public void Build()
         {
+            Shader unlitShader = Shader.Find("Unlit/Texture") ?? Shader.Find("Sprites/Default");
+            string mapDir = Path.Combine(Application.streamingAssetsPath, "Map");
+
+            if (UseMergedSingleMap && TryBuildMergedSingleMap(mapDir, unlitShader))
+                return;
+
+            BuildLegacyTiledMap(mapDir, unlitShader);
+        }
+
+        private bool TryBuildMergedSingleMap(string mapDir, Shader unlitShader)
+        {
+            string path = Path.Combine(mapDir, MergedMapFileName);
+            if (!File.Exists(path)) return false;
+
+            byte[] data = File.ReadAllBytes(path);
+            Texture2D tex = new(2, 2, TextureFormat.RGB24, true)
+            {
+                name = MergedMapFileName,
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear
+            };
+            if (!tex.LoadImage(data, true))
+            {
+                Destroy(tex);
+                return false;
+            }
+
+            float totalW = GridCols * TileWidth;
+            float totalH = totalW * (tex.height / (float)Mathf.Max(1, tex.width));
+            WorldBounds = new Rect(-totalW * 0.5f, -totalH * 0.5f, totalW, totalH);
+
+            GameObject mapObj = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            mapObj.name = "WorldMapSingle";
+            mapObj.transform.SetParent(transform, false);
+            Destroy(mapObj.GetComponent<Collider>());
+            mapObj.transform.localPosition = new Vector3(0f, 0f, 2f);
+            mapObj.transform.localScale = new Vector3(totalW, totalH, 1f);
+
+            Renderer rend = mapObj.GetComponent<Renderer>();
+            rend.sharedMaterial = new Material(unlitShader) { mainTexture = tex };
+            return true;
+        }
+
+        private void BuildLegacyTiledMap(string mapDir, Shader unlitShader)
+        {
             float totalW = GridCols * TileWidth;
             float totalH = GridRows * TileHeight;
             WorldBounds = new Rect(-totalW * 0.5f, -totalH * 0.5f, totalW, totalH);
 
-            Color32[] canvas = GeneratePixelCitadelCanvas();
-            Shader unlitShader = Shader.Find("Unlit/Texture") ?? Shader.Find("Sprites/Default");
+            Color32[] fallbackCanvas = null;
 
             for (int row = 0; row < GridRows; row++)
             {
                 for (int col = 0; col < GridCols; col++)
                 {
-                    Texture2D tex = SliceTile(canvas, col, row);
+                    Texture2D tex = LoadTileTexture(mapDir, row, col);
+                    if (tex == null)
+                    {
+                        fallbackCanvas ??= GeneratePixelCitadelCanvas();
+                        tex = SliceTile(fallbackCanvas, col, row);
+                    }
 
                     GameObject tile = GameObject.CreatePrimitive(PrimitiveType.Quad);
                     tile.name = $"MapTile_{row}_{col}";
@@ -47,6 +100,27 @@ namespace TikTokLiveGame
                     rend.sharedMaterial = mat;
                 }
             }
+        }
+
+        private static Texture2D LoadTileTexture(string mapDir, int row, int col)
+        {
+            string fileName = $"r{row + 1:00}_c{col + 1:00}.jpg";
+            string path = Path.Combine(mapDir, fileName);
+            if (!File.Exists(path)) return null;
+
+            byte[] data = File.ReadAllBytes(path);
+            Texture2D tex = new(2, 2, TextureFormat.RGB24, true)
+            {
+                name = fileName,
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear
+            };
+            if (!tex.LoadImage(data, true))
+            {
+                Destroy(tex);
+                return null;
+            }
+            return tex;
         }
 
         private static Texture2D SliceTile(Color32[] worldPixels, int col, int row)
@@ -404,14 +478,15 @@ namespace TikTokLiveGame
             // Distribute players across the central 4x4 tiles first, expanding outward cleanly
             int safeSlot = Mathf.Max(0, slotIndex);
             float angle = safeSlot * 2.39996f; // golden angle
-            float radius = 2.6f * Mathf.Sqrt(safeSlot + 1);
+            float radius = 1.4f * Mathf.Sqrt(safeSlot + 1);
             float x = Mathf.Cos(angle) * radius * 1.35f;
             float y = Mathf.Sin(angle) * radius * 0.85f;
 
-            float padX = TileWidth * 0.4f;
-            float padY = TileHeight * 0.4f;
+            float padX = 2.5f;
+            float padY = 1.4f;
+            float topCeilingY = WorldBounds.yMax - WorldBounds.height * 0.10f;
             x = Mathf.Clamp(x, WorldBounds.xMin + padX, WorldBounds.xMax - padX);
-            y = Mathf.Clamp(y, WorldBounds.yMin + padY, WorldBounds.yMax - padY);
+            y = Mathf.Clamp(y, WorldBounds.yMin + padY, Mathf.Min(WorldBounds.yMax - padY, topCeilingY));
             return new Vector3(x, y, 0f);
         }
     }

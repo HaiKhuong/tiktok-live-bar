@@ -14,7 +14,12 @@ namespace TikTokLiveGame
         private readonly Dictionary<string, PendingGiftVoice> pendingGiftVoices = new();
         private readonly Dictionary<string, PendingLevelUpVoice> pendingLevelUpVoices = new();
         private readonly Dictionary<string, PendingBossBuffVoice> pendingBossBuffVoices = new();
-        private readonly Dictionary<string, int> bossDmgBonusPctByUser = new();
+        private readonly Dictionary<string, int> bossDanStackByUser = new();
+        private readonly Dictionary<string, float> bossDragonCurHpByUser = new();
+        private readonly Dictionary<string, float> bossDragonMaxHpByUser = new();
+        private readonly Dictionary<string, float> bossDragonReviveAtByUser = new();
+        private readonly Dictionary<string, int> bossDragonStartLevelByUser = new();
+        private float bossElapsedClock;
         private readonly Dictionary<string, Queue<int>> recentVoiceIndices = new();
         private readonly HashSet<string> welcomedNewUsers = new();
         private readonly Dictionary<string, int> lastTop5Ranks = new();
@@ -45,6 +50,43 @@ namespace TikTokLiveGame
         private float nextTipVoiceAt;
         private float lastLiveEventTime;
         public const float BossIntervalSeconds = 900f; // 15 minutes
+        public const int MaxVisibleDragonsOnMap = 200;
+        private const float ArenaPkCooldownSeconds = 60f;
+        private const int MaxPkMatchesPerMinute = 3;
+        private const float ExpRainIntervalSeconds = 5f;
+        private const float ExpRainBasePct = 0.001f;
+        private const float PostBossDoubleExpDuration = 300f;
+        private const float MeteorShowerIntervalSeconds = 300f; // 5 minutes
+        private const float MeteorShowerDurationSeconds = 60f;
+        private const float MeteorSkTickSeconds = 3f;
+        private float lastArenaPkAt = -999f;
+        private float nextExpRainAt = 5f;
+        private float expRainDoubleUntil = -999f;
+        private float nextExpRainDropSpawnAt;
+        private float nextMeteorShowerAt = MeteorShowerIntervalSeconds;
+        private float meteorShowerUntil = -999f;
+        private float nextMeteorSkTickAt;
+        private float nextMeteorSpawnAt;
+        private readonly Queue<float> recentPkTimestamps = new();
+        private readonly List<ExpRainDrop> expRainDrops = new();
+        private readonly List<MeteorDrop> meteorDrops = new();
+
+        private struct ExpRainDrop
+        {
+            public GameObject Go;
+            public SpriteRenderer Sr;
+            public float Speed;
+            public float MinY;
+            public bool IsDouble;
+        }
+
+        private struct MeteorDrop
+        {
+            public GameObject Go;
+            public Vector3 Velocity;
+            public float GroundY;
+        }
+        private float nextVisibleCapSyncAt;
         private static readonly string[] BossSpeciesPool = { "am_1", "hoa_4", "thuy_2", "quang_1" };
         private static readonly string[] BossTitles =
         {
@@ -70,6 +112,12 @@ namespace TikTokLiveGame
         public int Count => players.Count;
         public bool IsEvolutionBusy => isArenaRunning || arenaQueue.Count > 0 || isEvolutionRunning || isPkRunning || isBossRunning;
         public bool IsBossModeActive => isBossRunning || ActiveBossState != null;
+        public bool IsPkActive => isPkRunning || ActivePkState != null;
+        public bool IsSpotlightOverlayActive =>
+            isEvolutionRunning ||
+            isPkRunning ||
+            singleFocusSpotlightActive ||
+            (ActiveBossState != null && ActiveBossState.IsVictoryPhase && ActiveBossState.HonorSpotlightActive);
 
         public void ToggleDragonQualityMode()
         {
@@ -121,6 +169,16 @@ namespace TikTokLiveGame
             currentUhdActor = nextUhd;
         }
         public float SecondsUntilNextBoss => Mathf.Max(0f, nextBossAt - Time.unscaledTime);
+
+        private static float GetNextQuarterHourUnscaledTime()
+        {
+            DateTime now = DateTime.Now;
+            int nextQuarterMinute = ((now.Minute / 15) + 1) * 15;
+            DateTime target = new DateTime(now.Year, now.Month, now.Day, now.Hour, 0, 0, DateTimeKind.Local)
+                .AddMinutes(nextQuarterMinute);
+            double secondsRemaining = Math.Max(1.0, (target - now).TotalSeconds);
+            return Time.unscaledTime + (float)secondsRemaining;
+        }
         public PkUiState ActivePkState { get; private set; }
         public BossUiState ActiveBossState { get; private set; }
 
@@ -140,7 +198,7 @@ namespace TikTokLiveGame
             nextHungryFocusAt = Time.unscaledTime + 15f;
             nextTop3VoiceAt = Time.unscaledTime + 600f;
             nextTipVoiceAt = Time.unscaledTime + 10f;
-            nextBossAt = Time.unscaledTime + BossIntervalSeconds;
+            nextBossAt = GetNextQuarterHourUnscaledTime();
 
             foreach (DragonPlayerData saved in DragonPersistence.LoadAll())
             {
@@ -148,6 +206,7 @@ namespace TikTokLiveGame
                 players[saved.userId] = saved;
                 SpawnActor(saved);
             }
+            ApplyVisibleDragonCap();
             RefreshTop5Snapshot();
 
             if (Camera.main != null)
@@ -195,6 +254,16 @@ namespace TikTokLiveGame
                     TickSkDecay();
             }
 
+            UpdateExpRainVisuals();
+            if (Time.unscaledTime >= nextExpRainAt)
+            {
+                nextExpRainAt = Time.unscaledTime + ExpRainIntervalSeconds;
+                if (!isBossRunning && players.Count > 0)
+                    TickExpRain();
+            }
+
+            UpdateMeteorShower();
+
             if (!isBossRunning && !bossPreWarningAnnounced)
             {
                 float untilBoss = nextBossAt - Time.unscaledTime;
@@ -219,7 +288,7 @@ namespace TikTokLiveGame
                 if (HasEligibleBossParticipants())
                 {
                     bossPreWarningAnnounced = false;
-                    nextBossAt = Time.unscaledTime + BossIntervalSeconds;
+                    nextBossAt = GetNextQuarterHourUnscaledTime();
                     EnqueueBossRaid();
                 }
                 else
@@ -232,6 +301,12 @@ namespace TikTokLiveGame
             {
                 nextSaveAt = Time.unscaledTime + 30f;
                 DragonPersistence.SaveAll(players.Values);
+            }
+
+            if (!IsEvolutionBusy && Time.unscaledTime >= nextVisibleCapSyncAt)
+            {
+                nextVisibleCapSyncAt = Time.unscaledTime + 2.0f;
+                ApplyVisibleDragonCap();
             }
 
             FlushPendingGiftVoices();
@@ -340,6 +415,299 @@ namespace TikTokLiveGame
             DragonPersistence.SaveAll(players.Values);
         }
 
+        private void ClearExpRainDrops()
+        {
+            for (int i = 0; i < expRainDrops.Count; i++)
+            {
+                if (expRainDrops[i].Go != null) Destroy(expRainDrops[i].Go);
+            }
+            expRainDrops.Clear();
+        }
+
+        private void UpdateExpRainVisuals()
+        {
+            Camera cam = Camera.main;
+            if (isBossRunning || players.Count == 0 || cam == null)
+            {
+                if (expRainDrops.Count > 0) ClearExpRainDrops();
+                return;
+            }
+
+            bool isDouble = Time.unscaledTime < expRainDoubleUntil && Time.unscaledTime < nextBossAt;
+            float spawnInterval = isDouble ? 0.06f : 0.14f;
+            int maxDrops = isDouble ? 42 : 20;
+
+            float halfH = cam.orthographicSize;
+            float halfW = halfH * cam.aspect;
+            Vector3 camPos = cam.transform.position;
+
+            if (Time.unscaledTime >= nextExpRainDropSpawnAt && expRainDrops.Count < maxDrops)
+            {
+                nextExpRainDropSpawnAt = Time.unscaledTime + spawnInterval;
+                GameObject dropObj = new("ExpRainDrop");
+                dropObj.transform.position = new Vector3(
+                    camPos.x + UnityEngine.Random.Range(-halfW * 0.95f, halfW * 0.95f),
+                    camPos.y + halfH + 0.4f,
+                    -0.05f
+                );
+                float size = isDouble ? UnityEngine.Random.Range(0.11f, 0.17f) : UnityEngine.Random.Range(0.08f, 0.14f);
+                dropObj.transform.localScale = Vector3.one * size;
+                SpriteRenderer sr = dropObj.AddComponent<SpriteRenderer>();
+                sr.sprite = DragonSpriteLibrary.GetBubbleSprite();
+                sr.color = isDouble
+                    ? new Color(0.45f, 1f, 0.55f, 0.95f)
+                    : new Color(0.28f, 0.95f, 0.46f, 0.85f);
+                sr.sortingOrder = 14;
+
+                GameObject glowObj = new("Glow");
+                glowObj.transform.SetParent(dropObj.transform, false);
+                glowObj.transform.localScale = Vector3.one * 2.4f;
+                SpriteRenderer glowSr = glowObj.AddComponent<SpriteRenderer>();
+                glowSr.sprite = DragonSpriteLibrary.GetSoftGlow();
+                glowSr.color = isDouble
+                    ? new Color(0.35f, 1f, 0.52f, 0.52f)
+                    : new Color(0.22f, 0.96f, 0.45f, 0.36f);
+                glowSr.sortingOrder = 13;
+                expRainDrops.Add(new ExpRainDrop
+                {
+                    Go = dropObj,
+                    Sr = sr,
+                    Speed = UnityEngine.Random.Range(3.2f, 5.4f),
+                    MinY = camPos.y + UnityEngine.Random.Range(-halfH * 0.85f, halfH * 0.2f),
+                    IsDouble = isDouble,
+                });
+            }
+
+            float dt = Time.deltaTime;
+            for (int i = expRainDrops.Count - 1; i >= 0; i--)
+            {
+                ExpRainDrop drop = expRainDrops[i];
+                if (drop.Go == null)
+                {
+                    expRainDrops.RemoveAt(i);
+                    continue;
+                }
+                Vector3 pos = drop.Go.transform.position;
+                pos.y -= drop.Speed * dt;
+                drop.Go.transform.position = pos;
+                if (pos.y <= drop.MinY)
+                {
+                    Color splashCol = drop.IsDouble
+                        ? new Color(0.45f, 1f, 0.55f, 0.85f)
+                        : new Color(0.28f, 0.95f, 0.46f, 0.72f);
+                    SpawnGroundSplash(pos, splashCol, false);
+                    Destroy(drop.Go);
+                    expRainDrops.RemoveAt(i);
+                }
+            }
+        }
+
+        private void ClearMeteorDrops()
+        {
+            for (int i = 0; i < meteorDrops.Count; i++)
+            {
+                if (meteorDrops[i].Go != null) Destroy(meteorDrops[i].Go);
+            }
+            meteorDrops.Clear();
+        }
+
+        private void SpawnGroundSplash(Vector3 worldPos, Color color, bool isMeteor)
+        {
+            GameObject ringObj = new(isMeteor ? "MeteorSplash" : "RainSplash");
+            ringObj.transform.position = new Vector3(worldPos.x, worldPos.y, -0.04f);
+            ringObj.transform.localScale = new Vector3(1f, 0.45f, 1f);
+            SpriteRenderer sr = ringObj.AddComponent<SpriteRenderer>();
+            sr.sprite = DragonSpriteLibrary.GetSoftGlow();
+            sr.color = color;
+            sr.sortingOrder = isMeteor ? 16 : 13;
+
+            PkVfxFader f = ringObj.AddComponent<PkVfxFader>();
+            f.Sr = sr;
+            f.Life = isMeteor ? 0.55f : 0.34f;
+            f.StartColor = color;
+            float endW = isMeteor ? 1.55f : 0.48f;
+            f.StartScale = new Vector3(isMeteor ? 0.28f : 0.10f, isMeteor ? 0.14f : 0.05f, 1f);
+            f.EndScale = new Vector3(endW, endW * 0.44f, 1f);
+            f.FadePower = 1.5f;
+            f.Apply();
+
+            if (isMeteor)
+            {
+                for (int i = 0; i < 4; i++)
+                {
+                    GameObject spark = new("MeteorSpark");
+                    spark.transform.position = new Vector3(worldPos.x, worldPos.y, -0.05f);
+                    SpriteRenderer ssr = spark.AddComponent<SpriteRenderer>();
+                    ssr.sprite = DragonSpriteLibrary.GetBubbleSprite();
+                    ssr.color = Color.white;
+                    ssr.sortingOrder = 17;
+                    float angle = (i * 45f + UnityEngine.Random.Range(10f, 35f)) * Mathf.Deg2Rad;
+                    PkVfxFader sf = spark.AddComponent<PkVfxFader>();
+                    sf.Sr = ssr;
+                    sf.Life = 0.42f;
+                    sf.Velocity = new Vector3(Mathf.Cos(angle), Mathf.Sin(angle) * 0.6f, 0f) * UnityEngine.Random.Range(1.4f, 2.6f);
+                    sf.StartColor = new Color(1f, 1f, 1f, 0.95f);
+                    sf.StartScale = Vector3.one * 0.11f;
+                    sf.EndScale = Vector3.one * 0.02f;
+                    sf.FadePower = 1.4f;
+                    sf.Apply();
+                }
+            }
+        }
+
+        private void UpdateMeteorShower()
+        {
+            Camera cam = Camera.main;
+            if (isBossRunning || players.Count == 0 || cam == null)
+            {
+                if (meteorDrops.Count > 0) ClearMeteorDrops();
+                return;
+            }
+
+            float now = Time.unscaledTime;
+            bool isActive = now < meteorShowerUntil;
+
+            if (!isActive && now >= nextMeteorShowerAt)
+            {
+                meteorShowerUntil = now + MeteorShowerDurationSeconds;
+                nextMeteorShowerAt = now + MeteorShowerIntervalSeconds;
+                nextMeteorSkTickAt = now + MeteorSkTickSeconds;
+                isActive = true;
+                FeedMessage?.Invoke("🌠 MƯA SAO BĂNG xuất hiện! Hồi +1 SK mỗi 3 giây (tối đa 100 SK)!", new Color(0.75f, 0.95f, 1f));
+            }
+
+            if (isActive && now >= nextMeteorSkTickAt)
+            {
+                nextMeteorSkTickAt = now + MeteorSkTickSeconds;
+                TickMeteorSkRecovery();
+            }
+
+            float halfH = cam.orthographicSize;
+            float halfW = halfH * cam.aspect;
+            Vector3 camPos = cam.transform.position;
+
+            if (isActive && now >= nextMeteorSpawnAt && meteorDrops.Count < 14)
+            {
+                nextMeteorSpawnAt = now + UnityEngine.Random.Range(0.18f, 0.36f);
+                GameObject meteorObj = new("MeteorStar");
+                float startX = camPos.x + UnityEngine.Random.Range(-halfW * 0.2f, halfW * 1.35f);
+                float startY = camPos.y + halfH + 0.8f;
+                meteorObj.transform.position = new Vector3(startX, startY, -0.06f);
+
+                // Diagonal velocity (top-right -> bottom-left)
+                Vector3 vel = new Vector3(-6.2f, -7.8f, 0f) * UnityEngine.Random.Range(0.9f, 1.25f);
+                float angleDeg = Mathf.Atan2(vel.y, vel.x) * Mathf.Rad2Deg;
+
+                // Bright white glowing head
+                SpriteRenderer headSr = meteorObj.AddComponent<SpriteRenderer>();
+                headSr.sprite = DragonSpriteLibrary.GetSoftGlow();
+                headSr.color = new Color(1f, 1f, 1f, 0.96f);
+                headSr.sortingOrder = 16;
+                meteorObj.transform.localScale = Vector3.one * UnityEngine.Random.Range(0.28f, 0.42f);
+
+                // Long white streak trail aligned with diagonal motion
+                GameObject trailObj = new("MeteorTrail");
+                trailObj.transform.SetParent(meteorObj.transform, false);
+                trailObj.transform.rotation = Quaternion.Euler(0f, 0f, angleDeg);
+                trailObj.transform.localPosition = Quaternion.Euler(0f, 0f, angleDeg) * new Vector3(-2.6f, 0f, 0.01f);
+                trailObj.transform.localScale = new Vector3(5.2f, 0.16f, 1f);
+                SpriteRenderer trailSr = trailObj.AddComponent<SpriteRenderer>();
+                trailSr.sprite = DragonSpriteLibrary.GetWhiteSquare();
+                trailSr.color = new Color(0.95f, 0.98f, 1f, 0.78f);
+                trailSr.sortingOrder = 15;
+
+                meteorDrops.Add(new MeteorDrop
+                {
+                    Go = meteorObj,
+                    Velocity = vel,
+                    GroundY = camPos.y + UnityEngine.Random.Range(-halfH * 0.85f, halfH * 0.15f),
+                });
+            }
+
+            float dt = Time.deltaTime;
+            for (int i = meteorDrops.Count - 1; i >= 0; i--)
+            {
+                MeteorDrop m = meteorDrops[i];
+                if (m.Go == null)
+                {
+                    meteorDrops.RemoveAt(i);
+                    continue;
+                }
+                Vector3 pos = m.Go.transform.position + m.Velocity * dt;
+                m.Go.transform.position = pos;
+                if (pos.y <= m.GroundY)
+                {
+                    SpawnGroundSplash(pos, new Color(0.92f, 0.97f, 1f, 0.92f), true);
+                    Destroy(m.Go);
+                    meteorDrops.RemoveAt(i);
+                }
+            }
+        }
+
+        private void TickMeteorSkRecovery()
+        {
+            bool anyChanged = false;
+            foreach (DragonPlayerData d in players.Values)
+            {
+                if (d == null || d.sk >= 100) continue;
+                int prevSk = d.sk;
+                d.sk = Mathf.Min(100, d.sk + 1);
+                anyChanged = true;
+
+                if (actors.TryGetValue(d.userId, out DragonActor actor) && actor != null && actor.gameObject.activeInHierarchy)
+                {
+                    if (prevSk == 0 || d.sk == 100)
+                        actor.RefreshVisuals();
+                    actor.ShowFloatingText("+1 SK", new Color(0.75f, 0.95f, 1f), 1.6f);
+                }
+            }
+            if (anyChanged)
+                DragonPersistence.SaveAll(players.Values);
+        }
+
+        private void TickExpRain()
+        {
+            bool isDouble = Time.unscaledTime < expRainDoubleUntil && Time.unscaledTime < nextBossAt;
+            int mult = isDouble ? 2 : 1;
+            bool anyChanged = false;
+
+            foreach (DragonPlayerData d in players.Values.ToList())
+            {
+                if (d == null || d.level >= DragonCatalog.MaxLevel) continue;
+
+                int needed = DragonCatalog.GetExpToNextLevel(d.level);
+                int baseGain = Mathf.Max(1, Mathf.RoundToInt(needed * ExpRainBasePct));
+                int gainedExp = baseGain * mult;
+
+                DragonCatalog.ApplyExp(d, gainedExp, out bool leveledUp, out int btLevel);
+                anyChanged = true;
+
+                if (leveledUp)
+                {
+                    SyncDragonBossHpOnStatChange(d);
+                    DragonSfxPlayer.Instance?.PlayLevelUp(0.3f);
+                }
+
+                if (btLevel > 0)
+                {
+                    HandleNonGiftBreakthrough(d, btLevel);
+                }
+                else if (actors.TryGetValue(d.userId, out DragonActor actor) && actor != null && actor.gameObject.activeInHierarchy)
+                {
+                    if (leveledUp) actor.RefreshVisuals();
+                    string label = isDouble ? $"+{gainedExp:N0} EXP (x2)" : $"+{gainedExp:N0} EXP";
+                    Color col = isDouble ? new Color(1f, 0.88f, 0.25f) : new Color(0.45f, 1f, 0.72f);
+                    actor.ShowFloatingText(label, col, 2.0f);
+                }
+            }
+
+            if (anyChanged)
+            {
+                DragonPersistence.SaveAll(players.Values);
+                CheckTop5Overtake();
+            }
+        }
+
         public void TickSkDecay()
         {
             bool anyChanged = false;
@@ -354,17 +722,42 @@ namespace TikTokLiveGame
             }
             if (anyChanged)
             {
+                if (!IsEvolutionBusy) ApplyVisibleDragonCap();
                 DragonPersistence.SaveAll(players.Values);
                 CheckTop5Overtake();
+            }
+        }
+
+        public void ApplyVisibleDragonCap()
+        {
+            if (isBossRunning || IsBossModeActive || isPkRunning || isEvolutionRunning) return;
+            if (actors.Count <= MaxVisibleDragonsOnMap)
+            {
+                foreach (DragonActor a in actors.Values)
+                    if (a != null) a.SetActorVisible(true);
+                return;
+            }
+
+            List<DragonPlayerData> prioritized = players.Values
+                .Where(d => d != null && actors.TryGetValue(d.userId, out DragonActor a) && a != null)
+                .OrderByDescending(d => d.sk)
+                .ThenByDescending(d => DragonCatalog.GetPowerScore(d))
+                .ThenByDescending(d => d.lastActiveUnix)
+                .ToList();
+
+            for (int i = 0; i < prioritized.Count; i++)
+            {
+                if (actors.TryGetValue(prioritized[i].userId, out DragonActor a) && a != null)
+                    a.SetActorVisible(i < MaxVisibleDragonsOnMap);
             }
         }
 
         public IEnumerable<DragonPlayerData> GetTopDragons(int count = 5)
         {
             return players.Values
-                .Where(d => d != null && actors.TryGetValue(d.userId, out DragonActor actor) && actor != null && actor.gameObject.activeInHierarchy)
-                .OrderByDescending(d => d.level)
-                .ThenByDescending(d => DragonCatalog.GetEffectiveAtk(d))
+                .Where(d => d != null && actors.TryGetValue(d.userId, out DragonActor actor) && actor != null)
+                .OrderByDescending(d => DragonCatalog.GetPowerScore(d))
+                .ThenByDescending(d => d.level)
                 .Take(count);
         }
 
@@ -376,6 +769,57 @@ namespace TikTokLiveGame
                 lastTop5Ranks[top[i].userId] = i + 1;
             top5SnapshotReady = true;
             ApplyTop3Glow(top);
+            RefreshElementEmperors();
+            RefreshElementEmperors();
+        }
+
+        private static readonly DragonElement[] EmperorElements =
+        {
+            DragonElement.Hoa,
+            DragonElement.Am,
+            DragonElement.Thuy,
+            DragonElement.Loi,
+            DragonElement.Quang,
+            DragonElement.Dia
+        };
+
+        private void RefreshElementEmperors()
+        {
+            Dictionary<DragonElement, string> topByElement = new();
+            for (int e = 0; e < EmperorElements.Length; e++)
+            {
+                DragonElement el = EmperorElements[e];
+                DragonPlayerData best = players.Values
+                    .Where(d => d != null && actors.TryGetValue(d.userId, out DragonActor a) && a != null)
+                    .Where(d =>
+                    {
+                        DragonSpecies sp = DragonCatalog.GetSpecies(d.speciesId);
+                        return sp.Element == el || sp.SecondaryElement == el;
+                    })
+                    .OrderByDescending(d => DragonCatalog.GetPowerScore(d))
+                    .ThenByDescending(d => d.level)
+                    .FirstOrDefault();
+                if (best != null)
+                    topByElement[el] = best.userId;
+            }
+
+            foreach (KeyValuePair<string, DragonActor> pair in actors)
+            {
+                if (pair.Value == null) continue;
+                if (!players.TryGetValue(pair.Key, out DragonPlayerData d) || d == null)
+                {
+                    pair.Value.SetEmperorBadge(null);
+                    continue;
+                }
+
+                DragonSpecies sp = DragonCatalog.GetSpecies(d.speciesId);
+                if (topByElement.TryGetValue(sp.Element, out string t1) && t1 == pair.Key)
+                    pair.Value.SetEmperorBadge(sp.Element);
+                else if (sp.SecondaryElement.HasValue && topByElement.TryGetValue(sp.SecondaryElement.Value, out string t2) && t2 == pair.Key)
+                    pair.Value.SetEmperorBadge(sp.SecondaryElement.Value);
+                else
+                    pair.Value.SetEmperorBadge(null);
+            }
         }
 
         private void ApplyTop3Glow(List<DragonPlayerData> top)
@@ -486,11 +930,11 @@ namespace TikTokLiveGame
 
             string[] tips =
             {
-                "Gõ nhận rồng viết liền để nhận rồng miễn phí, được đổi 3 lần trước cấp 10!",
+                "Gõ nhận rồng viết liền để nhận rồng miễn phí, được đổi 3 lần mỗi ngày!",
                 "Rồng hiếm song hệ cực mạnh, quay trúng sẽ được vinh danh toàn server!",
-                "Gõ P K để đấu ngẫu nhiên hoặc P K kèm tên đối thủ để tỷ thí! Khắc hệ tăng thêm 25 phần trăm sát thương!",
+                "Gõ P K để đấu ngẫu nhiên cùng cấp! Khắc hệ tăng thêm 25 phần trăm sát thương!",
                 "Sức khỏe vượt 100, 150, 200 sẽ tăng tới 40 phần trăm công và được đánh trước!",
-                "Chạm mốc đột phá, gửi thịt rồng thượng hạng để mở cấp và tiến hóa!",
+                "Chạm mốc cấp 20, 40, 60, rồng sẽ tự động đột phá và tiến hóa ngay!",
                 "Lạc mất rồng? Gõ tìm rồng viết liền để camera tìm lại ngay!",
                 "Thả tim liên tục giúp rồng hồi sức khỏe và tăng kinh nghiệm miễn phí!"
             };
@@ -654,10 +1098,21 @@ namespace TikTokLiveGame
             DragonSfxPlayer.Instance?.StopPkClashLoop();
 
             arenaQueue.Clear();
+            recentPkTimestamps.Clear();
+            lastArenaPkAt = -999f;
+            expRainDoubleUntil = -999f;
+            meteorShowerUntil = -999f;
+            nextMeteorShowerAt = Time.unscaledTime + MeteorShowerIntervalSeconds;
+            ClearExpRainDrops();
+            ClearMeteorDrops();
             pendingGiftVoices.Clear();
             pendingLevelUpVoices.Clear();
             pendingBossBuffVoices.Clear();
-            bossDmgBonusPctByUser.Clear();
+            bossDanStackByUser.Clear();
+            bossDragonCurHpByUser.Clear();
+            bossDragonMaxHpByUser.Clear();
+            bossDragonReviveAtByUser.Clear();
+            bossDragonStartLevelByUser.Clear();
             welcomedNewUsers.Clear();
             lastTop5Ranks.Clear();
             focusedOrderIds.Clear();
@@ -711,9 +1166,9 @@ namespace TikTokLiveGame
                     level = 1,
                     exp = 0,
                     totalExpEarned = 0,
-                    sk = 100,
+                    sk = DragonCatalog.DefaultSk,
                     freeSwapsUsed = 0,
-                    unlockedCap = 5
+                    unlockedCap = DragonCatalog.MaxLevel
                 };
                 players[id] = created;
                 SpawnActor(created);
@@ -729,27 +1184,80 @@ namespace TikTokLiveGame
             return idx;
         }
 
+        private void SyncDragonBossHpOnStatChange(DragonPlayerData d)
+        {
+            if (d == null || !isBossRunning) return;
+            float newMax = Mathf.Max(1f, DragonCatalog.GetMaxHp(d));
+            if (bossDragonMaxHpByUser.TryGetValue(d.userId, out float oldMax) && oldMax > 0f &&
+                bossDragonCurHpByUser.TryGetValue(d.userId, out float oldCur))
+            {
+                float ratio = Mathf.Clamp01(oldCur / oldMax);
+                bossDragonCurHpByUser[d.userId] = Mathf.Clamp(ratio * newMax, 0f, newMax);
+            }
+            else
+            {
+                bossDragonCurHpByUser[d.userId] = newMax;
+            }
+            bossDragonMaxHpByUser[d.userId] = newMax;
+        }
+
         private void HandleLike(TikTokEvent ev)
         {
             if (string.IsNullOrWhiteSpace(ev.userId)) return;
             if (!players.TryGetValue(ev.userId, out DragonPlayerData d)) return;
-            if (Time.unscaledTime - d.LastLikeRewardAt < 2.5f) return;
+
+            d.PendingLikes += Mathf.Max(1, ev.likeCount);
+            if (d.PendingLikes < DragonCatalog.LikeRequired) return;
+            if (Time.unscaledTime - d.LastLikeRewardAt < DragonCatalog.LikeCooldownSeconds)
+            {
+                d.PendingLikes = Mathf.Min(d.PendingLikes, DragonCatalog.LikeRequired);
+                return;
+            }
+
+            d.PendingLikes = 0;
             d.LastLikeRewardAt = Time.unscaledTime;
 
-            int likes = Mathf.Max(1, ev.likeCount);
-            int gainSk = Mathf.Clamp(likes / 10, 1, 20);
-            int gainExp = Mathf.Clamp(likes / 2, 2, 100);
-            d.sk += gainSk;
-            DragonCatalog.ApplyExp(d, gainExp, out bool likeLeveledUp, out _);
+            int gainSk = DragonCatalog.LikeSkReward;
+            int gainExp = DragonCatalog.LikeExpReward;
+            d.sk = Mathf.Min(DragonCatalog.MaxSk, d.sk + gainSk);
+            SyncDragonBossHpOnStatChange(d);
+            DragonCatalog.ApplyExp(d, gainExp, out bool likeLeveledUp, out int likeBtLevel);
             if (likeLeveledUp)
+            {
+                SyncDragonBossHpOnStatChange(d);
                 DragonSfxPlayer.Instance?.PlayLevelUp(0.45f);
+            }
 
-            if (actors.TryGetValue(d.userId, out DragonActor actor) && actor != null)
+            if (likeBtLevel > 0)
+            {
+                HandleNonGiftBreakthrough(d, likeBtLevel);
+            }
+            else if (actors.TryGetValue(d.userId, out DragonActor actor) && actor != null)
             {
                 actor.RefreshVisuals();
                 actor.PlayLikeFeedback(gainSk, gainExp);
             }
             CheckTop5Overtake();
+        }
+
+        private void HandleNonGiftBreakthrough(DragonPlayerData d, int btLevel)
+        {
+            pendingGiftVoices.Remove(d.userId);
+            pendingLevelUpVoices.Remove(d.userId);
+            string realmName = DragonCatalog.GetRealmName(d.level);
+            BannerMessage?.Invoke($"ĐỘT PHÁ CẢNH GIỚI! {d.nickname} đạt Lv.{d.level} ({realmName})!");
+            FeedMessage?.Invoke($"{d.nickname} ĐỘT PHÁ thành công -> Lv.{d.level} ({realmName})!", new Color(1f, 0.8f, 0.2f));
+
+            bool evolved = btLevel is 20 or 40 or 60;
+            if (evolved)
+            {
+                EnqueueEvolution(d.userId);
+            }
+            else if (actors.TryGetValue(d.userId, out DragonActor actor) && actor != null)
+            {
+                actor.RefreshVisuals();
+                actor.PlayGiftBurst();
+            }
         }
 
         private void HandleFollow(TikTokEvent ev)
@@ -759,11 +1267,19 @@ namespace TikTokLiveGame
             if (Time.unscaledTime - d.LastFollowRewardAt < 120f) return;
             d.LastFollowRewardAt = Time.unscaledTime;
 
-            d.sk += 15;
-            DragonCatalog.ApplyExp(d, 40, out bool followLeveledUp, out _);
+            d.sk = Mathf.Min(DragonCatalog.MaxSk, d.sk + 15);
+            SyncDragonBossHpOnStatChange(d);
+            DragonCatalog.ApplyExp(d, 40, out bool followLeveledUp, out int followBtLevel);
             if (followLeveledUp)
+            {
+                SyncDragonBossHpOnStatChange(d);
                 DragonSfxPlayer.Instance?.PlayLevelUp(0.45f);
-            if (actors.TryGetValue(d.userId, out DragonActor actor))
+            }
+            if (followBtLevel > 0)
+            {
+                HandleNonGiftBreakthrough(d, followBtLevel);
+            }
+            else if (actors.TryGetValue(d.userId, out DragonActor actor))
             {
                 actor.RefreshVisuals();
                 actor.PlayGiftBurst();
@@ -780,11 +1296,19 @@ namespace TikTokLiveGame
             if (Time.unscaledTime - d.LastShareRewardAt < 60f) return;
             d.LastShareRewardAt = Time.unscaledTime;
 
-            d.sk += 20;
-            DragonCatalog.ApplyExp(d, 60, out bool shareLeveledUp, out _);
+            d.sk = Mathf.Min(DragonCatalog.MaxSk, d.sk + 20);
+            SyncDragonBossHpOnStatChange(d);
+            DragonCatalog.ApplyExp(d, 60, out bool shareLeveledUp, out int shareBtLevel);
             if (shareLeveledUp)
+            {
+                SyncDragonBossHpOnStatChange(d);
                 DragonSfxPlayer.Instance?.PlayLevelUp(0.45f);
-            if (actors.TryGetValue(d.userId, out DragonActor actor))
+            }
+            if (shareBtLevel > 0)
+            {
+                HandleNonGiftBreakthrough(d, shareBtLevel);
+            }
+            else if (actors.TryGetValue(d.userId, out DragonActor actor))
             {
                 actor.RefreshVisuals();
                 actor.PlayGiftBurst();
@@ -846,14 +1370,10 @@ namespace TikTokLiveGame
             {
                 CmdFindDragon(ev);
             }
-            else if (lower == "pk")
+            else if (lower == "pk" || lower.StartsWith("pk "))
             {
+                // Temporarily disable targeted `pk <name>`; always match random opponent (prioritizing same level)
                 CmdPk(ev, string.Empty);
-            }
-            else if (lower.StartsWith("pk "))
-            {
-                string targetQuery = cleaned[2..].Trim().TrimStart('@');
-                CmdPk(ev, targetQuery);
             }
         }
 
@@ -879,7 +1399,7 @@ namespace TikTokLiveGame
                 singleFocusSpotlightActive = true;
                 singleFocusSpotlightUntil = Time.unscaledTime + 4.5f;
                 SetSpotlight(d.userId);
-                FocusDragon(d, actor, Vector3.zero, 4.5f, 4.5f);
+                FocusDragon(d, actor, Vector3.zero, 4.5f, 4.5f, preserveSpotlight: true);
                 FocusedDragonChanged?.Invoke(d);
             }
             FeedMessage?.Invoke($"{d.nickname} tìm rồng: {sp.Name} (Lv.{d.level})", sp.AuraColor);
@@ -907,9 +1427,9 @@ namespace TikTokLiveGame
                 level = 1,
                 exp = 0,
                 totalExpEarned = 0,
-                sk = 100,
+                sk = DragonCatalog.DefaultSk,
                 freeSwapsUsed = 0,
-                unlockedCap = 5
+                unlockedCap = DragonCatalog.MaxLevel
             };
             players[ev.userId] = created;
             DragonActor actor = SpawnActor(created);
@@ -953,12 +1473,18 @@ namespace TikTokLiveGame
                 return;
             }
 
-            if (d.level < DragonCatalog.FreeSwapLevelLimit && d.freeSwapsUsed < DragonCatalog.MaxFreeSwaps)
+            string today = DateTime.Now.ToString("yyyy-MM-dd");
+            if (d.lastFreeSwapDate != today)
+            {
+                d.lastFreeSwapDate = today;
+                d.freeSwapsUsed = 0;
+            }
+
+            if (d.freeSwapsUsed < DragonCatalog.MaxFreeSwaps)
             {
                 DragonSpecies nextSp = DragonCatalog.PickRandomSpecies(d.speciesId);
                 d.speciesId = nextSp.Id;
                 d.freeSwapsUsed++;
-                d.PendingPaidSwap = false;
                 if (actors.TryGetValue(d.userId, out DragonActor actor))
                 {
                     actor.RefreshVisuals();
@@ -977,16 +1503,15 @@ namespace TikTokLiveGame
                 FocusedDragonChanged?.Invoke(d);
                 DragonPersistence.SaveAll(players.Values);
                 int left = DragonCatalog.MaxFreeSwaps - d.freeSwapsUsed;
-                FeedMessage?.Invoke($"{d.nickname} đổi sang {nextSp.Name} (còn {left} lượt free)", nextSp.AuraColor);
+                FeedMessage?.Invoke($"{d.nickname} đổi sang {nextSp.Name} (còn {left} lượt hôm nay)", nextSp.AuraColor);
                 AnnounceIfDualElement(d, nextSp, prioritizeNow: true);
             }
             else
             {
-                d.PendingPaidSwap = true;
                 FocusedDragonChanged?.Invoke(d);
-                FeedMessage?.Invoke($"{d.nickname}: Đã khóa đổi free (Lv.10+/hết lượt). Tặng quà >=99 xu để Đổi Giống!", Color.yellow);
+                FeedMessage?.Invoke($"{d.nickname}: Đã hết {DragonCatalog.MaxFreeSwaps} lượt đổi rồng hôm nay (mai reset)!", Color.yellow);
                 if (actors.TryGetValue(d.userId, out DragonActor actor))
-                    actor.ShowFloatingText("Cần Quà Đổi Giống!", Color.yellow);
+                    actor.ShowFloatingText("Hết lượt đổi hôm nay!", Color.yellow);
             }
         }
 
@@ -998,86 +1523,80 @@ namespace TikTokLiveGame
             DragonPlayerData d = EnsureDragon(ev, out _);
             int diamonds = Mathf.Max(1, ev.diamondCount * Mathf.Max(1, ev.repeatCount));
 
-            int addedSk = Mathf.Max(5, diamonds * 2);
-            int addedExp = diamonds * 15;
-            d.sk += addedSk;
+            DragonCatalog.GetGiftRewards(diamonds, out int addedExp, out int addedSk, out int addedDan);
+            d.sk = Mathf.Min(DragonCatalog.MaxSk, d.sk + addedSk);
 
-            // During active Boss combat: gifts convert into Long Tức Đan (+% Boss Damage) & +SK (no EXP).
+            // Preserve HP ratio on SK/Level change BEFORE applying Long Tuc Dan heal
+            SyncDragonBossHpOnStatChange(d);
+            DragonCatalog.ApplyExp(d, addedExp, out bool leveledUp, out int btLevel);
+            if (leveledUp)
+                SyncDragonBossHpOnStatChange(d);
+
+            // During active Boss combat: also convert into Long Tuc Dan (+1% DMG/dan max 400, heal 1% MaxHP/dan).
             if (isBossRunning && ActiveBossState != null && !ActiveBossState.IsVictoryPhase)
             {
-                int addDmgPct = Mathf.Max(10, (diamonds / 10) * 10);
-                int totalBonusPct = (bossDmgBonusPctByUser.TryGetValue(d.userId, out int curPct) ? curPct : 0) + addDmgPct;
-                bossDmgBonusPctByUser[d.userId] = totalBonusPct;
+                int curDan = bossDanStackByUser.TryGetValue(d.userId, out int cDan) ? cDan : 0;
+                int newDan = Mathf.Min(DragonCatalog.MaxDanStack, curDan + addedDan);
+                bossDanStackByUser[d.userId] = newDan;
+
+                float effMaxHp = Mathf.Max(1f, DragonCatalog.GetMaxHp(d));
+                float healAmount = effMaxHp * Mathf.Min(1f, addedDan * 0.01f);
+                float curHp = bossDragonCurHpByUser.TryGetValue(d.userId, out float ch) ? ch : effMaxHp;
+                float nextHp = Mathf.Min(effMaxHp, curHp + healAmount);
+                bossDragonMaxHpByUser[d.userId] = effMaxHp;
+                bossDragonCurHpByUser[d.userId] = nextHp;
+
+                bool revivedEarly = false;
+                if (bossDragonReviveAtByUser.ContainsKey(d.userId) && nextHp >= effMaxHp * 0.25f && d.sk >= 20)
+                {
+                    bossDragonReviveAtByUser.Remove(d.userId);
+                    revivedEarly = true;
+                }
 
                 if (diamonds >= 50)
                     DragonSfxPlayer.Instance?.PlayVipGift(0.42f);
+                else if (leveledUp)
+                    DragonSfxPlayer.Instance?.PlayLevelUp(0.45f);
 
                 DragonSpecies bSp = DragonCatalog.GetSpecies(d.speciesId);
-                FeedMessage?.Invoke($"{d.nickname} nhận Long Tức Đan (+{addDmgPct}% ST Boss | +{addedSk} SK)", new Color(1f, 0.82f, 0.25f));
+                string reviveTag = revivedEarly ? " | HỒI SINH!" : "";
+                FeedMessage?.Invoke(
+                    $"{d.nickname} +{addedExp:N0} EXP | +{addedSk} SK | +{addedDan} Long Tức Đan (Stack {newDan}/400{reviveTag})",
+                    new Color(1f, 0.82f, 0.25f));
                 if (diamonds >= 50)
-                    BannerMessage?.Invoke($"LONG TỨC ĐAN! {d.nickname} tăng +{totalBonusPct}% Sát Thương Boss (+{addedSk} SK)");
+                    BannerMessage?.Invoke($"LONG TỨC ĐAN! {d.nickname} đạt +{newDan}% ST Boss (+{addedExp:N0} EXP | SK {d.sk})");
 
                 if (actors.TryGetValue(d.userId, out DragonActor bActor) && bActor != null)
                 {
                     bActor.RefreshVisuals();
                     bActor.PlayGiftBurst();
-                    bActor.ShowFloatingText($"LONG TỨC ĐAN +{addDmgPct}% ST  +{addedSk} SK", new Color(1f, 0.86f, 0.25f), 2.5f);
+                    bActor.SetBossDragonHpHud(true, nextHp / effMaxHp, bossDragonReviveAtByUser.ContainsKey(d.userId), newDan);
+                    bActor.ShowFloatingText($"+{addedDan} ĐAN (+{newDan}% ST)  +{addedExp:N0} EXP  +{addedSk} SK", new Color(1f, 0.86f, 0.25f), 2.5f);
                 }
 
-                QueueBossBuffVoice(d.userId, d.nickname, bSp.Name, addDmgPct, totalBonusPct);
+                QueueBossBuffVoice(d.userId, d.nickname, bSp.Name, addedDan, newDan);
                 DragonPersistence.SaveAll(players.Values);
+                CheckTop5Overtake();
                 return;
             }
 
-            // Check Paid Swap (>= 99 diamonds when PendingPaidSwap or gift name requests swap)
-            string giftLower = (ev.giftName ?? string.Empty).ToLowerInvariant();
-            bool isSwapGift = diamonds >= DragonCatalog.SwapGiftMinDiamonds &&
-                              (d.PendingPaidSwap || giftLower.Contains("doi") || giftLower.Contains("đổi"));
-
-            if (isSwapGift)
+            bool didBreakthrough = btLevel > 0;
+            if (didBreakthrough)
             {
-                int keptExp = Mathf.RoundToInt(d.totalExpEarned * 0.5f);
-                DragonSpecies nextSp = DragonCatalog.PickRandomSpecies(d.speciesId);
-                d.speciesId = nextSp.Id;
-                d.PendingPaidSwap = false;
-                DragonCatalog.RecalculateFromKeptTotalExp(d, keptExp);
-                BannerMessage?.Invoke($"ĐỔI GIỐNG! {d.nickname} hóa thân {nextSp.Name} (giữ 50% EXP -> Lv.{d.level})");
-                FeedMessage?.Invoke($"{d.nickname} đổi giống -> {nextSp.Name} (Lv.{d.level})", nextSp.AuraColor);
-                if (nextSp.IsDualElement && actors.TryGetValue(d.userId, out DragonActor swapActor) && swapActor != null)
-                {
-                    swapActor.RefreshVisuals();
-                    TriggerRareSwapCelebration(d, swapActor, nextSp);
-                }
-                AnnounceIfDualElement(d, nextSp, prioritizeNow: nextSp.IsDualElement);
-            }
-
-            // Check Breakthrough (5 lvls <10, 2 lvls <20, 1 lvl >=20)
-            bool didBreakthrough = false;
-            if (d.level >= d.unlockedCap && diamonds >= DragonCatalog.BreakthroughGiftMinDiamonds)
-            {
-                didBreakthrough = true;
-                d.unlockedCap = DragonCatalog.GetNextCap(d.unlockedCap);
-                DragonCatalog.GetBreakthroughBonus(d.unlockedCap, out int btHp, out int btAtk);
-                d.breakthroughHp += btHp;
-                d.breakthroughAtk += btAtk;
-                // Breakthrough has its own priority voice in EvolutionRoutine; suppress queued VIP/level-up voices.
                 pendingGiftVoices.Remove(d.userId);
                 pendingLevelUpVoices.Remove(d.userId);
-                BannerMessage?.Invoke($"ĐỘT PHÁ CẢNH GIỚI! {d.nickname} mở khóa Lv.{d.unlockedCap} (+{btHp} HP | +{btAtk} ATK)");
-                FeedMessage?.Invoke($"{d.nickname} ĐỘT PHÁ thành công! Mở giới hạn Lv.{d.unlockedCap}", new Color(1f, 0.8f, 0.2f));
+                string realmName = DragonCatalog.GetRealmName(d.level);
+                BannerMessage?.Invoke($"ĐỘT PHÁ CẢNH GIỚI! {d.nickname} đạt Lv.{d.level} ({realmName})!");
+                FeedMessage?.Invoke($"{d.nickname} ĐỘT PHÁ thành công -> Lv.{d.level} ({realmName})!", new Color(1f, 0.8f, 0.2f));
             }
 
-            // Check Thịt Rồng Thượng Hạng (>= 100 diamonds)
-            if (diamonds >= DragonCatalog.VipFoodMinDiamonds)
+            if (diamonds >= 100)
             {
-                d.bonusHp += 500;
-                d.bonusAtk += 80;
-                FeedMessage?.Invoke($"{d.nickname} ăn Thịt Rồng Thượng Hạng (+500 HP | +80 ATK vĩnh viễn)", new Color(1f, 0.55f, 0.9f));
                 DragonSfxPlayer.Instance?.PlayVipGift(0.48f);
                 if (!didBreakthrough)
                 {
                     DragonSpecies vipSp = DragonCatalog.GetSpecies(d.speciesId);
-                    string giftLabel = string.IsNullOrWhiteSpace(ev.giftName) ? "thịt rồng thượng hạng" : ev.giftName;
+                    string giftLabel = string.IsNullOrWhiteSpace(ev.giftName) ? "quà VIP" : ev.giftName;
                     pendingLevelUpVoices.Remove(d.userId);
                     QueueVipGiftVoice(d.userId, d.nickname, vipSp.Name, giftLabel, diamonds);
                 }
@@ -1091,42 +1610,33 @@ namespace TikTokLiveGame
                     nextNormalGiftVoiceAt = Time.unscaledTime + 18f;
                     d.LastLikeRewardAt = Time.unscaledTime;
                     DragonSpecies normalSp = DragonCatalog.GetSpecies(d.speciesId);
-                    string giftLabel = string.IsNullOrWhiteSpace(ev.giftName) ? "thịt" : ev.giftName;
+                    string giftLabel = string.IsNullOrWhiteSpace(ev.giftName) ? "quà" : ev.giftName;
                     string spokenNormalOwner = DragonNameFilter.SpeakableName(d.nickname);
                     string[] normalLines =
                     {
-                        $"Cảm ơn {spokenNormalOwner} đã cho {normalSp.Name} ăn {giftLabel}, có thực mới vực được đạo!",
+                        $"Cảm ơn {spokenNormalOwner} đã tặng {normalSp.Name} {giftLabel}, có thực mới vực được đạo!",
                         $"{spokenNormalOwner} vừa tiếp tế {giftLabel} cho {normalSp.Name}, đỡ đói rồi nha!",
                         $"Nhờ {giftLabel} của {spokenNormalOwner} mà {normalSp.Name} lại có sức bay tiếp!",
-                        $"{normalSp.Name} vừa nhai rộp rộp món {giftLabel} từ {spokenNormalOwner}, ngon hết nước chấm!",
-                        $"Món {giftLabel} của {spokenNormalOwner} tiếp sức quá chuẩn, {normalSp.Name} cảm ơn nha!",
-                        $"{spokenNormalOwner} gửi nhẹ {giftLabel}, {normalSp.Name} lắc đuôi cảm ơn rối rít!",
-                        $"Có thêm {giftLabel} từ {spokenNormalOwner}, {normalSp.Name} chuẩn bị vươn vai lớn nhanh như thổi!",
-                        $"Chủ nhân {spokenNormalOwner} chu đáo quá, {normalSp.Name} lại có {giftLabel} lót dạ rồi!"
+                        $"{normalSp.Name} vừa nhận {giftLabel} từ {spokenNormalOwner}, ngon hết nước chấm!"
                     };
                     DragonVoicePlayer.Instance?.SayLow(PickNonRepeatingVoice("normal_gift", normalLines));
                 }
             }
 
-            DragonCatalog.ApplyExp(d, addedExp, out bool leveledUp, out bool hitCap);
             if (leveledUp)
             {
-                if (!didBreakthrough && diamonds < DragonCatalog.VipFoodMinDiamonds)
+                if (!didBreakthrough && diamonds < 100)
                     DragonSfxPlayer.Instance?.PlayLevelUp(0.45f);
-                DragonEvolutionStage stage = DragonCatalog.GetEvolutionStage(d.level);
-                FeedMessage?.Invoke($"{d.nickname} lên Lv.{d.level} ({DragonCatalog.StageName(stage)})!", Color.green);
+                string realmName = DragonCatalog.GetRealmName(d.level);
+                FeedMessage?.Invoke($"{d.nickname} lên Lv.{d.level} ({realmName})!", Color.green);
                 if (!didBreakthrough && d.level >= 10 && !pendingGiftVoices.ContainsKey(d.userId))
                 {
                     DragonSpecies lvSp = DragonCatalog.GetSpecies(d.speciesId);
                     QueueLevelUpVoice(d.userId, d.nickname, lvSp.Name, d.level);
                 }
             }
-            if (hitCap)
-            {
-                FeedMessage?.Invoke($"{d.nickname} chạm trần Lv.{d.unlockedCap}! Cần Quà Đột Phá (>=50 xu).", Color.yellow);
-            }
 
-            bool evolved = didBreakthrough;
+            bool evolved = didBreakthrough && (btLevel is 20 or 40 or 60);
 
             if (actors.TryGetValue(d.userId, out DragonActor actor))
             {
@@ -1138,7 +1648,7 @@ namespace TikTokLiveGame
                 {
                     actor.RefreshVisuals();
                     actor.PlayGiftBurst();
-                    actor.ShowFloatingText($"+{addedSk} SK  +{addedExp} EXP", new Color(0.4f, 1f, 0.7f));
+                    actor.ShowFloatingText($"+{addedSk} SK  +{addedExp:N0} EXP", new Color(0.4f, 1f, 0.7f));
                     if (!IsEvolutionBusy && diamonds >= 50 && Time.unscaledTime >= nextGiftFocusAt)
                     {
                         nextGiftFocusAt = Time.unscaledTime + 12f;
@@ -1147,8 +1657,8 @@ namespace TikTokLiveGame
                 }
             }
 
-            if (diamonds >= 50 && !isSwapGift)
-                BannerMessage?.Invoke($"{d.nickname} tặng {ev.giftName} (+{addedSk} SK | SK: {d.sk})");
+            if (diamonds >= 50)
+                BannerMessage?.Invoke($"{d.nickname} tặng {ev.giftName} (+{addedExp:N0} EXP | +{addedSk} SK | SK: {d.sk})");
 
             if (!IsEvolutionBusy)
                 FocusedDragonChanged?.Invoke(d);
@@ -1314,9 +1824,14 @@ namespace TikTokLiveGame
             DragonSfxPlayer.Instance?.PlayElementSkill(element, 0.18f);
         }
 
-        private void FocusDragon(DragonPlayerData d, DragonActor actor, Vector3 offset, float duration, float orthoSize = 4.8f)
+        private void FocusDragon(DragonPlayerData d, DragonActor actor, Vector3 offset, float duration, float orthoSize = 4.8f, bool preserveSpotlight = false)
         {
             if (actor == null) return;
+            if (!preserveSpotlight && singleFocusSpotlightActive && !isEvolutionRunning && !isPkRunning && !isBossRunning)
+            {
+                singleFocusSpotlightActive = false;
+                ClearSpotlight();
+            }
             cameraController?.FocusOn(actor.transform, offset, duration, orthoSize);
             if (d != null)
             {
@@ -1430,9 +1945,9 @@ namespace TikTokLiveGame
                 return;
             }
 
-            if (attacker.sk < DragonCatalog.PkSkCost)
+            if (attacker.sk < 30)
             {
-                FeedMessage?.Invoke($"{attacker.nickname}: Rồng đang Kiệt sức (SK {attacker.sk} < 10), cần tặng quà hồi SK!", Color.red);
+                FeedMessage?.Invoke($"{attacker.nickname}: SK dưới 30 ({attacker.sk}/30), không thể PK! Hãy thả tim hoặc tặng quà hồi SK!", Color.red);
                 return;
             }
 
@@ -1444,13 +1959,25 @@ namespace TikTokLiveGame
                 return;
             }
 
+            if (IsPkRateLimited())
+            {
+                FeedMessage?.Invoke($"Đấu trường PK đã đủ {MaxPkMatchesPerMinute}/{MaxPkMatchesPerMinute} lượt trong 1 phút, vui lòng chờ!", Color.yellow);
+                return;
+            }
+
             DragonPlayerData defender = FindOpponent(attacker, targetQuery);
             if (defender == null)
             {
                 string msg = string.IsNullOrWhiteSpace(targetQuery)
-                    ? $"{attacker.nickname}: Chưa có đối thủ nào khác trên bản đồ để PK!"
+                    ? $"{attacker.nickname}: Chưa có đối thủ hợp lệ (SK >= 20) để PK!"
                     : $"{attacker.nickname}: Không tìm thấy đối thủ '{targetQuery}'!";
                 FeedMessage?.Invoke(msg, Color.yellow);
+                return;
+            }
+
+            if (defender.sk < 20)
+            {
+                FeedMessage?.Invoke($"{attacker.nickname}: Không thể khiêu chiến {defender.nickname} vì SK dưới 20 ({defender.sk})!", Color.yellow);
                 return;
             }
 
@@ -1475,7 +2002,7 @@ namespace TikTokLiveGame
             if (IsBossModeActive)
             {
                 AbortActiveArenaState();
-                nextBossAt = Time.unscaledTime + BossIntervalSeconds;
+                nextBossAt = GetNextQuarterHourUnscaledTime();
                 FeedMessage?.Invoke("Đã tắt Chế độ Boss, quay về bản đồ thường.", Color.cyan);
                 return;
             }
@@ -1499,7 +2026,7 @@ namespace TikTokLiveGame
             }
 
             bossPreWarningAnnounced = false;
-            nextBossAt = Time.unscaledTime + BossIntervalSeconds;
+            nextBossAt = GetNextQuarterHourUnscaledTime();
             arenaQueue.Enqueue(new ArenaTask { IsBossRaid = true });
             StartCoroutine(ProcessArenaQueue());
         }
@@ -1517,7 +2044,11 @@ namespace TikTokLiveGame
             singleFocusSpotlightActive = false;
             ActivePkState = null;
             ActiveBossState = null;
-            bossDmgBonusPctByUser.Clear();
+            bossDanStackByUser.Clear();
+            bossDragonCurHpByUser.Clear();
+            bossDragonMaxHpByUser.Clear();
+            bossDragonReviveAtByUser.Clear();
+            bossDragonStartLevelByUser.Clear();
             pendingBossBuffVoices.Clear();
 
             if (activeBossActor != null)
@@ -1566,11 +2097,16 @@ namespace TikTokLiveGame
 
         private System.Collections.IEnumerator BossRaidRoutine()
         {
+            const float BossMaxBattleSeconds = 300f;
             List<DragonPlayerData> participants = GetEligibleBossParticipants();
             if (participants.Count == 0) yield break;
 
             bossPreWarningAnnounced = false;
-            bossDmgBonusPctByUser.Clear();
+            bossDanStackByUser.Clear();
+            bossDragonCurHpByUser.Clear();
+            bossDragonMaxHpByUser.Clear();
+            bossDragonReviveAtByUser.Clear();
+            bossDragonStartLevelByUser.Clear();
             pendingBossBuffVoices.Clear();
 
             int bossPick = (bossSpawnIndex++) % BossSpeciesPool.Length;
@@ -1578,24 +2114,38 @@ namespace TikTokLiveGame
             string bossTitle = BossTitles[bossPick];
             DragonSpecies bossSp = DragonCatalog.GetSpecies(bossSpeciesId);
 
-            // Tune Boss Max HP from exact cooldown-adjusted team DPS so the raid lasts >= 10 minutes (~660s baseline).
+            // V2.6 Section 4.2 & 4.3: BossMaxHP = MAX(100000, SUM(BaseATK / DragonCD) * 240); BossATK = MEDIAN(BaseMaxHP) * 0.03
             double teamDps = 0.0;
             int maxLv = 20;
+            List<int> baseHps = new(participants.Count);
             for (int i = 0; i < participants.Count; i++)
             {
                 DragonPlayerData pd = participants[i];
-                DragonSpecies ps = DragonCatalog.GetSpecies(pd.speciesId);
-                float elMult = DragonCatalog.GetBattleElementMultiplier(ps, bossSp);
                 float cd = DragonCatalog.GetBossSkillCooldown(pd.level);
-                teamDps += Mathf.Max(50, DragonCatalog.GetEffectiveAtk(pd)) * elMult / cd;
+                teamDps += DragonCatalog.GetBaseAtk(pd) / (double)cd;
+                int baseMaxHp = DragonCatalog.GetBaseMaxHp(pd);
+                baseHps.Add(baseMaxHp);
+                bossDragonStartLevelByUser[pd.userId] = pd.level;
+
+                float effMaxHp = Mathf.Max(1f, DragonCatalog.GetMaxHp(pd));
+                bossDragonMaxHpByUser[pd.userId] = effMaxHp;
+                bossDragonCurHpByUser[pd.userId] = effMaxHp;
                 if (pd.level > maxLv) maxLv = pd.level;
             }
-            long bossMaxHp = System.Math.Max(250000L, (long)System.Math.Round(teamDps * 680.0));
+            long bossMaxHp = System.Math.Max(100000L, (long)System.Math.Round(teamDps * 240.0));
             long bossHp = bossMaxHp;
 
+            baseHps.Sort();
+            double medianDragonHp = baseHps.Count == 0
+                ? 10000.0
+                : (baseHps.Count % 2 == 1
+                    ? baseHps[baseHps.Count / 2]
+                    : (baseHps[baseHps.Count / 2 - 1] + baseHps[baseHps.Count / 2]) * 0.5);
+            double bossBaseAtk = medianDragonHp * 0.03;
+
             Vector3 bossCenter = mapBuilder != null
-                ? new Vector3(mapBuilder.WorldBounds.center.x, mapBuilder.WorldBounds.center.y, 0f)
-                : Vector3.zero;
+                ? new Vector3(mapBuilder.WorldBounds.center.x, mapBuilder.WorldBounds.center.y + 0.6f, 0f)
+                : new Vector3(0f, 0.6f, 0f);
             Rect bounds = mapBuilder != null ? mapBuilder.WorldBounds : new Rect(-30f, -20f, 60f, 40f);
 
             GameObject bossGo = new("WorldBossDragon");
@@ -1607,12 +2157,13 @@ namespace TikTokLiveGame
                 uniqueId = "boss",
                 nickname = bossTitle.ToUpperInvariant(),
                 speciesId = bossSpeciesId,
-                level = maxLv + 15,
-                sk = 200,
-                unlockedCap = 99
+                level = Mathf.Min(DragonCatalog.MaxLevel, maxLv + 10),
+                sk = DragonCatalog.DefaultSk,
+                unlockedCap = DragonCatalog.MaxLevel
             };
-            activeBossActor.Initialize(bossData, bossCenter, bounds);
-            activeBossActor.ConfigureAsWorldBoss(bossCenter, 8.2f);
+            Vector3 bossActorPos = bossCenter + new Vector3(0f, -1.8f, 0f);
+            activeBossActor.Initialize(bossData, bossActorPos, bounds);
+            activeBossActor.ConfigureAsWorldBoss(bossActorPos, 8.2f);
             activeBossActor.UpdateBossHudHp(bossHp, bossMaxHp);
 
             ActiveBossState = new BossUiState
@@ -1629,7 +2180,7 @@ namespace TikTokLiveGame
             DragonSfxPlayer.Instance?.PlayRoar(0.6f);
 
             BannerMessage?.Invoke($"BOSS XUẤT HIỆN: {bossTitle.ToUpperInvariant()} (HP {bossMaxHp:N0})!");
-            FeedMessage?.Invoke($"BOSS {bossTitle} đã xuất hiện! Quà tặng lúc này hóa thành Long Tức Đan (+%ST & +SK)!", new Color(1f, 0.45f, 0.25f));
+            FeedMessage?.Invoke($"BOSS {bossTitle} đã xuất hiện! Quà tặng lúc này hóa thành Long Tức Đan (+1% ST & Hồi 1% HP/viên)!", new Color(1f, 0.45f, 0.25f));
             string[] bossAppearVoices =
             {
                 $"Boss {bossTitle} đã xuất hiện! Anh em cùng nhau bao vây xả chiêu khô máu nào!",
@@ -1640,14 +2191,13 @@ namespace TikTokLiveGame
 
             Dictionary<string, long> damageByUser = new();
             Dictionary<string, float> nextCastByUser = new();
-            Dictionary<string, float> totalCdByUser = new();
             HashSet<string> onFieldIds = new();
+            HashSet<string> requireMin20Sk = new();
             for (int i = 0; i < participants.Count; i++)
             {
                 DragonPlayerData pd = participants[i];
                 onFieldIds.Add(pd.userId);
                 float cd = DragonCatalog.GetBossSkillCooldown(pd.level);
-                totalCdByUser[pd.userId] = cd;
                 nextCastByUser[pd.userId] = UnityEngine.Random.Range(0.4f, cd);
             }
             List<PendingBossImpact> pendingHits = new(24);
@@ -1656,11 +2206,21 @@ namespace TikTokLiveGame
             bool announcedHp20 = false;
             bool announcedHp5 = false;
             int completedRageStages = 0;
+            int pendingUltCount = 0;
+            float nextUltAllowedAt = 0f;
+
+            // Boss 3-skill state machine (no overlapping skill animations)
+            int pendingBossSkillType = 0; // 0=none, 1=Long Trao, 2=Long Vi, 3=Long No
+            float pendingBossSkillImpactAt = 0f;
+            float bossSkillBusyUntil = 1.5f;
+            float nextClawAt = 6.0f;
+            float nextTailAt = 20.0f;
+            string pendingClawTargetUid = null;
+            float pendingTailAngleRad = 0f;
 
             float elapsed = 0f;
             float nextFormationRefreshAt = 0f;
-            float nextBossRoarAt = 18f;
-            float nextBossSkDrainAt = 60f;
+            float nextRegenAt = 10f;
             float nextAllTiredRemindAt = 15f;
             float nextSpotlightCastAt = 6.5f;
             float nextTopDmgFocusAt = 24f;
@@ -1675,79 +2235,105 @@ namespace TikTokLiveGame
             float lastSkillSfxAt = -1f;
             float lastHitSfxAt = -1f;
 
-            // Initial wide framing on the giant Boss & scattered dragons (lock out roam/wide-rest camera drift)
             cameraController?.SetBossLock(true, bossCenter, 13.8f);
             cameraController?.FocusOn(bossCenter, 7.5f, 13.8f);
 
-            while (bossHp > 0 && activeBossActor != null)
+            while (bossHp > 0 && elapsed < BossMaxBattleSeconds && activeBossActor != null)
             {
                 float dt = Mathf.Min(Time.deltaTime, 0.05f);
                 elapsed += dt;
+                bossElapsedClock = elapsed;
 
-                // Drain 10 SK every minute while Boss HP > 0; exhausted/hungry dragons leave the arena.
-                if (elapsed >= nextBossSkDrainAt)
+                // Natural HP regeneration every 10s based on SK tier (Section 4.9)
+                if (elapsed >= nextRegenAt)
                 {
-                    nextBossSkDrainAt += 60f;
-                    List<DragonPlayerData> leftNow = new();
-                    foreach (string uid in onFieldIds.ToList())
+                    nextRegenAt += 10f;
+                    foreach (string uid in onFieldIds)
                     {
                         if (!players.TryGetValue(uid, out DragonPlayerData pd) || pd == null) continue;
-                        pd.sk = Mathf.Max(0, pd.sk - 10);
-                        if (actors.TryGetValue(uid, out DragonActor pa) && pa != null)
-                        {
-                            pa.RefreshVisuals();
-                            if (DragonCatalog.GetSkState(pd.sk) == SkState.Exhausted)
-                            {
-                                leftNow.Add(pd);
-                                RemoveDragonFromBossField(pa, bossCenter);
-                                onFieldIds.Remove(uid);
-                            }
-                            else
-                            {
-                                pa.ShowFloatingText("-10 SK (Đánh Boss)", new Color(1f, 0.65f, 0.3f), 1.6f);
-                            }
-                        }
+                        if (pd.sk <= 0 || bossDragonReviveAtByUser.ContainsKey(uid)) continue;
+                        float effMax = Mathf.Max(1f, DragonCatalog.GetMaxHp(pd));
+                        bossDragonMaxHpByUser[uid] = effMax;
+                        float curHp = bossDragonCurHpByUser.TryGetValue(uid, out float ch) ? ch : effMax;
+                        if (curHp <= 0f) continue;
+                        float regenPct = DragonCatalog.GetBossNaturalRegenPct(pd.sk);
+                        if (regenPct > 0f)
+                            bossDragonCurHpByUser[uid] = Mathf.Min(effMax, curHp + effMax * regenPct);
                     }
-                    if (leftNow.Count > 0)
-                        AnnounceBossDragonsLeftField(leftNow);
-                    nextFormationRefreshAt = elapsed;
                 }
 
                 if (elapsed >= nextFormationRefreshAt)
                 {
-                    nextFormationRefreshAt = elapsed + 1.0f;
-                    participants = GetEligibleBossParticipants();
+                    nextFormationRefreshAt = elapsed + 0.5f;
+                    participants = GetEligibleBossParticipants(requireMin20Sk);
 
+                    // Hide any dragon whose SK dropped below 20 (including 0)
                     foreach (string uid in onFieldIds.ToList())
                     {
-                        if (!players.TryGetValue(uid, out DragonPlayerData pd) || pd == null ||
-                            DragonCatalog.GetSkState(pd.sk) == SkState.Exhausted)
+                        if (!players.TryGetValue(uid, out DragonPlayerData pd) || pd == null || pd.sk < 20)
                         {
                             onFieldIds.Remove(uid);
                             if (actors.TryGetValue(uid, out DragonActor pa) && pa != null)
+                            {
+                                pa.UpdateBossSkillCooldownHud(false);
                                 RemoveDragonFromBossField(pa, bossCenter);
-                        }
-                    }
-                    for (int i = 0; i < participants.Count; i++)
-                    {
-                        DragonPlayerData pd = participants[i];
-                        onFieldIds.Add(pd.userId);
-                        if (actors.TryGetValue(pd.userId, out DragonActor pa) && pa != null)
-                        {
-                            pa.SetActorVisible(true);
-                            pa.SetDimmed(false);
-                            pa.SetBossLookTarget(bossCenter);
-                            KeepScatteredAroundBoss(pa, bossCenter, i);
+                            }
                         }
                     }
 
-                    // Ensure any hungry/exhausted dragons stay completely hidden during Boss mode
+                    for (int i = 0; i < participants.Count; i++)
+                    {
+                        DragonPlayerData pd = participants[i];
+                        string uid = pd.userId;
+                        onFieldIds.Add(uid);
+                        if (!bossDragonStartLevelByUser.ContainsKey(uid))
+                            bossDragonStartLevelByUser[uid] = pd.level;
+
+                        float effMax = Mathf.Max(1f, DragonCatalog.GetMaxHp(pd));
+                        if (!bossDragonMaxHpByUser.ContainsKey(uid))
+                        {
+                            bossDragonMaxHpByUser[uid] = effMax;
+                            bossDragonCurHpByUser[uid] = effMax;
+                        }
+                        else
+                        {
+                            SyncDragonBossHpOnStatChange(pd);
+                        }
+
+                        // Natural 10s respawn when HP == 0 -> revives at 50% MaxHP if SK >= 20
+                        if (bossDragonReviveAtByUser.TryGetValue(uid, out float reviveAt) && elapsed >= reviveAt)
+                        {
+                            if (pd.sk >= 20)
+                            {
+                                bossDragonReviveAtByUser.Remove(uid);
+                                requireMin20Sk.Remove(uid);
+                                bossDragonCurHpByUser[uid] = effMax * 0.5f;
+                            }
+                        }
+
+                        if (pd.sk >= 20 && !bossDragonReviveAtByUser.ContainsKey(uid))
+                            requireMin20Sk.Remove(uid);
+
+                        if (actors.TryGetValue(uid, out DragonActor pa) && pa != null)
+                        {
+                            bool wounded = bossDragonReviveAtByUser.ContainsKey(uid);
+                            float curHp = bossDragonCurHpByUser.TryGetValue(uid, out float ch) ? ch : effMax;
+                            int danStack = bossDanStackByUser.TryGetValue(uid, out int ds) ? ds : 0;
+                            pa.SetActorVisible(true);
+                            pa.SetDimmed(wounded);
+                            pa.SetBossLookTarget(bossCenter);
+                            KeepScatteredAroundBoss(pa, bossCenter, i);
+                            pa.SetBossDragonHpHud(true, curHp / effMax, wounded, danStack);
+                        }
+                    }
+
+                    // Ensure any dragon with SK < 20 stays hidden during Boss mode
                     foreach (KeyValuePair<string, DragonActor> pair in actors)
                     {
                         if (pair.Value == null || onFieldIds.Contains(pair.Key)) continue;
-                        if (players.TryGetValue(pair.Key, out DragonPlayerData pd) && pd != null &&
-                            DragonCatalog.GetSkState(pd.sk) == SkState.Exhausted)
+                        if (players.TryGetValue(pair.Key, out DragonPlayerData pd) && pd != null && pd.sk < 20)
                         {
+                            pair.Value.UpdateBossSkillCooldownHud(false);
                             pair.Value.SetActorVisible(false);
                         }
                     }
@@ -1756,23 +2342,118 @@ namespace TikTokLiveGame
                     if (elapsed >= wideViewResumeAt)
                         cameraController?.FocusOn(bossCenter, 3.5f, 13.8f);
 
-                    if (participants.Count == 0 && elapsed >= nextAllTiredRemindAt)
+                    int activeFighters = 0;
+                    for (int i = 0; i < participants.Count; i++)
+                    {
+                        DragonPlayerData pd = participants[i];
+                        if (pd.sk > 0 && (!requireMin20Sk.Contains(pd.userId) || pd.sk >= 20) && !bossDragonReviveAtByUser.ContainsKey(pd.userId))
+                            activeFighters++;
+                    }
+                    if (activeFighters == 0 && elapsed >= nextAllTiredRemindAt)
                     {
                         nextAllTiredRemindAt = elapsed + 18f;
-                        FeedMessage?.Invoke("Tất cả rồng đã đói rời sân! Thả tim / tặng quà hồi SK để quay lại đánh Boss!", Color.yellow);
+                        FeedMessage?.Invoke("Tất cả rồng đang trọng thương/kiệt sức! Thả tim / tặng quà hồi SK & HP để quay lại!", Color.yellow);
                     }
                 }
 
-                // Slow, heavy Boss AoE roar every 18-26s (single lightweight wave)
-                if (elapsed >= nextBossRoarAt)
+                // Current Boss Phase (Section 4.6)
+                double hpRatioNow = bossMaxHp > 0 ? (double)bossHp / bossMaxHp : 0.0;
+                int bossPhase = hpRatioNow > 0.50 ? 1 : (hpRatioNow > 0.20 ? 2 : 3);
+                float phaseAtkMult = bossPhase == 1 ? 1.0f : (bossPhase == 2 ? 1.1f : 1.2f);
+                float clawCd = bossPhase == 1 ? 6.0f : (bossPhase == 2 ? 5.5f : 5.0f);
+                float tailCd = bossPhase == 1 ? 20.0f : (bossPhase == 2 ? 18.0f : 16.0f);
+
+                // Boss 3-skill execution & non-overlapping animation queue (Section 4.4, 4.5, 4.7, 4.13)
+                if (pendingBossSkillType != 0 && elapsed >= pendingBossSkillImpactAt)
                 {
-                    nextBossRoarAt = elapsed + UnityEngine.Random.Range(18f, 26f);
-                    DragonSfxPlayer.Instance?.PlayRoar(0.45f);
-                    activeBossActor.PlayGiftBurst();
-                    vfx.Explosion(bossCenter + new Vector3(0f, 1.2f, 0f), bossSp.AuraColor, Color.white, 1.8f);
+                    int execType = pendingBossSkillType;
+                    pendingBossSkillType = 0;
+
+                    if (execType == 3)
+                    {
+                        // Long No (Ultimate): map-wide -20 SK, 0 HP dmg
+                        nextUltAllowedAt = elapsed + 3.0f;
+                        TriggerBossRageUlt(bossTitle, bossSp, bossCenter, vfx, onFieldIds, requireMin20Sk, false,
+                            ref wideViewResumeAt, ref nextSpotlightCastAt, ref nextFormationRefreshAt, elapsed);
+                    }
+                    else if (execType == 2)
+                    {
+                        // Long Vi (Tail Sweep 180 deg): Damage = MIN(BossATK * PhaseMult * 1.5, TargetMaxHP * 0.12)
+                        DragonSfxPlayer.Instance?.PlayElementSkill(bossSp.Element, 0.26f);
+                        activeBossActor.PlayGiftBurst();
+                        Vector3 sweepDir = new(Mathf.Cos(pendingTailAngleRad), Mathf.Sin(pendingTailAngleRad), 0f);
+                        vfx.Explosion(bossCenter + sweepDir * 3.5f, bossSp.AuraColor, Color.white, 2.2f);
+
+                        for (int i = 0; i < participants.Count; i++)
+                        {
+                            DragonPlayerData td = participants[i];
+                            if (td == null || td.sk <= 0 || bossDragonReviveAtByUser.ContainsKey(td.userId)) continue;
+                            if (!actors.TryGetValue(td.userId, out DragonActor ta) || ta == null) continue;
+                            Vector2 toTarget = (ta.transform.position - bossCenter);
+                            if (toTarget.sqrMagnitude > 0.001f && Vector2.Dot(toTarget.normalized, new Vector2(sweepDir.x, sweepDir.y)) < 0f)
+                                continue; // Outside 180 deg semicircle
+
+                            float effMax = Mathf.Max(1f, DragonCatalog.GetMaxHp(td));
+                            double rawDmg = bossBaseAtk * phaseAtkMult * 1.5;
+                            float dmg = (float)System.Math.Min(rawDmg, effMax * 0.12);
+                            ApplyDamageToBossParticipant(td, ta, dmg, bossCenter, bossSp.AuraColor, elapsed, requireMin20Sk, "Long Vĩ");
+                        }
+                    }
+                    else if (execType == 1 && !string.IsNullOrEmpty(pendingClawTargetUid))
+                    {
+                        // Long Trao (Claw): Damage = MIN(BossATK * PhaseMult, TargetMaxHP * 0.08)
+                        if (players.TryGetValue(pendingClawTargetUid, out DragonPlayerData td) && td != null &&
+                            !bossDragonReviveAtByUser.ContainsKey(td.userId) &&
+                            actors.TryGetValue(td.userId, out DragonActor ta) && ta != null)
+                        {
+                            DragonSfxPlayer.Instance?.PlayPkPunchRandom(0.24f);
+                            activeBossActor.BossTurnToward(ta.transform.position);
+                            vfx.HitImpact(ta.VisualCenter, bossSp.AuraColor, 1.3f);
+
+                            float effMax = Mathf.Max(1f, DragonCatalog.GetMaxHp(td));
+                            double rawDmg = bossBaseAtk * phaseAtkMult;
+                            float dmg = (float)System.Math.Min(rawDmg, effMax * 0.08);
+                            ApplyDamageToBossParticipant(td, ta, dmg, bossCenter, bossSp.AuraColor, elapsed, requireMin20Sk, "Long Trảo");
+                        }
+                    }
+                }
+                else if (pendingBossSkillType == 0 && elapsed >= bossSkillBusyUntil)
+                {
+                    if (pendingUltCount > 0 && elapsed >= nextUltAllowedAt)
+                    {
+                        pendingUltCount--;
+                        pendingBossSkillType = 3;
+                        pendingBossSkillImpactAt = elapsed + 2.0f;
+                        bossSkillBusyUntil = elapsed + 2.9f;
+                        activeBossActor.PlayBossAction("roar", 2.4f);
+                        DragonSfxPlayer.Instance?.PlayRoar(0.45f);
+                    }
+                    else if (elapsed >= nextTailAt)
+                    {
+                        nextTailAt = elapsed + tailCd;
+                        pendingBossSkillType = 2;
+                        pendingTailAngleRad = UnityEngine.Random.Range(0f, Mathf.PI * 2f);
+                        pendingBossSkillImpactAt = elapsed + 1.5f;
+                        bossSkillBusyUntil = elapsed + 2.1f;
+                        activeBossActor.PlayBossAction("tail", 1.9f);
+                    }
+                    else if (elapsed >= nextClawAt)
+                    {
+                        nextClawAt = elapsed + clawCd;
+                        DragonPlayerData clawTarget = SelectBossAggroTarget(damageByUser, participants, requireMin20Sk);
+                        if (clawTarget != null && actors.TryGetValue(clawTarget.userId, out DragonActor clawActor) && clawActor != null)
+                        {
+                            pendingClawTargetUid = clawTarget.userId;
+                            pendingBossSkillType = 1;
+                            pendingBossSkillImpactAt = elapsed + 0.5f;
+                            bossSkillBusyUntil = elapsed + 1.1f;
+                            activeBossActor.BossTurnToward(clawActor.transform.position);
+                            activeBossActor.PlayBossAction("claw", 1.0f);
+                        }
+                    }
                 }
 
-                // Periodically focus on a Top 1-3 Boss Damage dragon + hype voice (synced so it casts right as camera arrives)
+                // Periodically focus on a Top 1-3 Boss Damage dragon + hype voice
                 if (elapsed >= nextTopDmgFocusAt && pendingSpotlightCasterUid == null && ActiveBossState != null && ActiveBossState.TopDamagers.Count > 0)
                 {
                     nextTopDmgFocusAt = elapsed + UnityEngine.Random.Range(28f, 40f);
@@ -1785,9 +2466,9 @@ namespace TikTokLiveGame
                     }
                 }
 
-                // Clear pending spotlight if that dragon left the arena or Boss is flashing map-wide Rage
                 if (pendingSpotlightCasterUid != null &&
                     (!onFieldIds.Contains(pendingSpotlightCasterUid) ||
+                     bossDragonReviveAtByUser.ContainsKey(pendingSpotlightCasterUid) ||
                      !actors.TryGetValue(pendingSpotlightCasterUid, out DragonActor pendingAct) ||
                      pendingAct == null ||
                      (ActiveBossState != null && ActiveBossState.IsRageFlashing)))
@@ -1795,11 +2476,11 @@ namespace TikTokLiveGame
                     pendingSpotlightCasterUid = null;
                 }
 
-                // Pre-focus ONLY on a dragon whose countdown is nearly finished (0.65s..1.35s left) so camera arrives right before it casts!
                 if (pendingSpotlightCasterUid == null && elapsed >= nextSpotlightCastAt && elapsed >= wideViewResumeAt)
                 {
                     DragonPlayerData picked = PickDragonAboutToCast(participants, nextCastByUser, elapsed, lastSpotlightCasterUid, out float remToCast);
-                    if (picked != null && actors.TryGetValue(picked.userId, out DragonActor pickedActor) && pickedActor != null)
+                    if (picked != null && !bossDragonReviveAtByUser.ContainsKey(picked.userId) && picked.sk > 0 &&
+                        actors.TryGetValue(picked.userId, out DragonActor pickedActor) && pickedActor != null)
                     {
                         pendingSpotlightCasterUid = picked.userId;
                         lastSpotlightCasterUid = picked.userId;
@@ -1807,7 +2488,6 @@ namespace TikTokLiveGame
                         wideViewResumeAt = elapsed + holdDur + 0.15f;
                         nextSpotlightCastAt = elapsed + holdDur + UnityEngine.Random.Range(7.5f, 12.0f);
 
-                        DragonSpecies pickedSp = DragonCatalog.GetSpecies(picked.speciesId);
                         pickedActor.FaceWorldPoint(bossCenter);
                         activeBossActor.BossTurnToward(pickedActor.transform.position);
                         singleFocusSpotlightActive = true;
@@ -1819,7 +2499,6 @@ namespace TikTokLiveGame
                     }
                 }
 
-                // Fill silent voice gaps ("thời gian trống Voice") with call-to-action encouraging players to buff dragon damage
                 if (elapsed >= nextIdleBuffCalloutAt &&
                     pendingBossBuffVoices.Count == 0 &&
                     pendingGiftVoices.Count == 0 &&
@@ -1837,8 +2516,16 @@ namespace TikTokLiveGame
                     DragonPlayerData p = participants[i];
                     if (!actors.TryGetValue(p.userId, out DragonActor striker) || striker == null) continue;
 
+                    bool canAttack = p.sk > 0 &&
+                                     (!requireMin20Sk.Contains(p.userId) || p.sk >= 20) &&
+                                     !bossDragonReviveAtByUser.ContainsKey(p.userId);
+                    if (!canAttack)
+                    {
+                        striker.UpdateBossSkillCooldownHud(false);
+                        continue;
+                    }
+
                     float skillCd = DragonCatalog.GetBossSkillCooldown(p.level);
-                    totalCdByUser[p.userId] = skillCd;
                     if (!nextCastByUser.TryGetValue(p.userId, out float castAt))
                     {
                         castAt = elapsed + UnityEngine.Random.Range(0.5f, skillCd);
@@ -1849,7 +2536,6 @@ namespace TikTokLiveGame
                     striker.UpdateBossSkillCooldownHud(true, rem, skillCd);
                     if (elapsed < castAt) continue;
 
-                    // Cooldown finished -> reset to level-based countdown (5.0s, 4.9s, 4.8s...)
                     nextCastByUser[p.userId] = elapsed + skillCd;
                     striker.UpdateBossSkillCooldownHud(true, skillCd, skillCd);
 
@@ -1859,21 +2545,20 @@ namespace TikTokLiveGame
                         : pSp.Element;
                     float mult = DragonCatalog.GetBattleElementMultiplier(pSp, bossSp);
                     bool isAdv = mult > 1.01f;
-                    float giftMult = 1f + (bossDmgBonusPctByUser.TryGetValue(p.userId, out int bPct) ? bPct : 0) / 100f;
-                    int dmg = Mathf.Max(10, Mathf.RoundToInt(DragonCatalog.GetEffectiveAtk(p) * mult * giftMult * UnityEngine.Random.Range(0.92f, 1.08f)));
+                    int danStack = bossDanStackByUser.TryGetValue(p.userId, out int ds) ? ds : 0;
+                    float danMult = 1f + danStack * 0.01f;
+                    int dmg = Mathf.Max(1, Mathf.RoundToInt(DragonCatalog.GetEffectiveAtk(p) * mult * danMult * UnityEngine.Random.Range(0.92f, 1.08f)));
 
                     striker.FaceWorldPoint(bossCenter);
 
-                    // Camera was already pre-focused onto pendingSpotlightCasterUid ~0.9s before cast -> fire full spotlight VFX right on cue!
                     bool doSpotlightFocus = p.userId == pendingSpotlightCasterUid;
-                    bool doBgVfx = !doSpotlightFocus && (elapsed - lastBgSkillVfxAt >= 0.24f);
+                    bool doBgVfx = !doSpotlightFocus && (elapsed - lastBgSkillVfxAt >= 0.08f);
 
                     if (doSpotlightFocus)
                     {
                         pendingSpotlightCasterUid = null;
                         activeBossActor.BossTurnToward(striker.transform.position);
                         striker.PlayGiftBurst();
-                        striker.ShowFloatingText($"TUNG CHIÊU! ({skillCd:0.0}s)", pSp.AuraColor, 1.8f);
                         float impactDelay = vfx.CastElementSkill(moveEl, striker, activeBossActor, true);
                         DragonSfxPlayer.Instance?.PlayElementSkill(moveEl, 0.24f);
                         lastSkillSfxAt = Time.unscaledTime;
@@ -1912,7 +2597,6 @@ namespace TikTokLiveGame
                     }
                     else
                     {
-                        // Performance path: apply full damage on schedule without spawning extra projectile GameObjects
                         pendingHits.Add(new PendingBossImpact
                         {
                             At = elapsed + 0.15f,
@@ -1938,10 +2622,15 @@ namespace TikTokLiveGame
                     if (bossHp <= 0 || activeBossActor == null) continue;
 
                     long prevHp = bossHp;
-                    bossHp = System.Math.Max(0L, bossHp - hit.Damage);
+                    long actualDmg = System.Math.Min(prevHp, (long)hit.Damage);
+                    bossHp = prevHp - actualDmg;
                     if (prevHp > 0 && bossHp == 0)
+                    {
                         killerUserId = hit.UserId;
-                    damageByUser[hit.UserId] = (damageByUser.TryGetValue(hit.UserId, out long prev) ? prev : 0L) + hit.Damage;
+                        pendingUltCount = 0;
+                        pendingBossSkillType = 0;
+                    }
+                    damageByUser[hit.UserId] = (damageByUser.TryGetValue(hit.UserId, out long prev) ? prev : 0L) + actualDmg;
 
                     if (hit.ShowVfxImpact || elapsed - lastPopupAt >= 0.45f)
                     {
@@ -1949,7 +2638,7 @@ namespace TikTokLiveGame
                         DragonActor.GetElementVfxColors(hit.Element, out Color prim, out _);
                         activeBossActor.PlayPkHitReact(hit.AttackerPos, hit.IsAdvantage ? 0.35f : 0.18f, Color.Lerp(prim, Color.white, 0.55f));
                         Vector3 hitPt = activeBossActor.GetRandomHitPoint();
-                        activeBossActor.SpawnPkDamagePopup(hit.Damage, hit.IsAdvantage, hitPt);
+                        activeBossActor.SpawnPkDamagePopup((int)System.Math.Min(int.MaxValue, actualDmg), hit.IsAdvantage, hitPt);
                         if (!hit.ShowVfxImpact)
                             vfx.HitImpact(hitPt, prim, 0.85f);
                         if (Time.unscaledTime - lastHitSfxAt >= 0.55f)
@@ -1964,35 +2653,30 @@ namespace TikTokLiveGame
 
                     if (bossHp > 0 && bossMaxHp > 0)
                     {
-                        bool milestoneSpokeThisHit = false;
                         double hpPctNow = bossHp * 100.0 / bossMaxHp;
                         if (!announcedHp5 && hpPctNow <= 5.0)
                         {
                             announcedHp5 = announcedHp20 = announcedHp50 = true;
-                            milestoneSpokeThisHit = true;
                             AnnounceBossHpMilestone(5, bossTitle, bossCenter, bossSp.AuraColor, vfx);
                         }
                         else if (!announcedHp20 && hpPctNow <= 20.0)
                         {
                             announcedHp20 = announcedHp50 = true;
-                            milestoneSpokeThisHit = true;
                             AnnounceBossHpMilestone(20, bossTitle, bossCenter, bossSp.AuraColor, vfx);
                         }
                         else if (!announcedHp50 && hpPctNow <= 50.0)
                         {
                             announcedHp50 = true;
-                            milestoneSpokeThisHit = true;
                             AnnounceBossHpMilestone(50, bossTitle, bossCenter, bossSp.AuraColor, vfx);
                         }
 
-                        // Every 10% Boss HP lost fills Rage to 100% -> map-wide skill + -20 SK to all active dragons + Rage voice
+                        // Every 10% Boss HP lost (90%..10%) queues Long No Ultimate (never at 0% HP)
                         double lostTenPctUnits = (bossMaxHp - bossHp) * 10.0 / bossMaxHp;
                         int stageNow = Mathf.Min(9, (int)System.Math.Floor(lostTenPctUnits + 0.0001));
                         if (stageNow > completedRageStages)
                         {
+                            pendingUltCount += stageNow - completedRageStages;
                             completedRageStages = stageNow;
-                            TriggerBossRageUlt(bossTitle, bossSp, bossCenter, vfx, onFieldIds, milestoneSpokeThisHit,
-                                ref wideViewResumeAt, ref nextSpotlightCastAt, ref nextFormationRefreshAt, elapsed);
                         }
 
                         ActiveBossState.RagePct = Mathf.Clamp01((float)(lostTenPctUnits - completedRageStages));
@@ -2012,17 +2696,19 @@ namespace TikTokLiveGame
             }
 
             DragonSfxPlayer.Instance?.StopPkClashLoop();
-            bossDmgBonusPctByUser.Clear();
-            pendingBossBuffVoices.Clear();
             RefreshBossDamageBoard(damageByUser);
 
             foreach (DragonActor actor in actors.Values)
             {
                 if (actor != null)
+                {
+                    actor.SetDimmed(false);
                     actor.UpdateBossSkillCooldownHud(false);
+                }
             }
 
-            if (bossHp <= 0 && ActiveBossState != null)
+            bool bossDefeated = bossHp <= 0 && ActiveBossState != null;
+            if (bossDefeated)
             {
                 const float honorDuration = 30f;
                 ActiveBossState.CurrentHp = 0;
@@ -2041,7 +2727,7 @@ namespace TikTokLiveGame
                 }
                 StartCoroutine(PlayExtraBossFireworks(vfx, bossCenter, bossSp.AuraColor));
 
-                AwardBossRaidRewardsAndStageHeroes(damageByUser, bossMaxHp, killerUserId, bossTitle, bossCenter,
+                AwardBossRaidRewardsAndStageHeroes(damageByUser, bossMaxHp, killerUserId, bossTitle, bossCenter, bossKilled: true,
                     out DragonPlayerData top1Player, out DragonPlayerData killerPlayer,
                     out DragonActor top1HeroActor, out DragonActor killerHeroActor,
                     out bool twoDistinctHeroes, out string voice1, out string voice2);
@@ -2109,7 +2795,6 @@ namespace TikTokLiveGame
                     DragonVoicePlayer.Instance?.InterruptAndSay(voice1);
                 }
 
-                // Right after honor voice(s) finish -> turn OFF camera focus & turn OFF spotlight/UI honor overlay!
                 ReleaseBossHonorStage();
 
                 while (honorLeft > 0f && ActiveBossState != null)
@@ -2120,10 +2805,15 @@ namespace TikTokLiveGame
                     yield return null;
                 }
             }
-            else if (activeBossActor != null)
+            else
             {
-                Destroy(activeBossActor.gameObject);
-                activeBossActor = null;
+                // V2.8 REWARD_ON_TIMEOUT = false: no EXP rewards if Boss was not killed within 300s
+                BannerMessage?.Invoke($"HẾT GIỜ BOSS {bossTitle.ToUpperInvariant()}! Boss đã rút lui.");
+                if (activeBossActor != null)
+                {
+                    Destroy(activeBossActor.gameObject);
+                    activeBossActor = null;
+                }
             }
 
             foreach (DragonActor actor in actors.Values)
@@ -2134,22 +2824,108 @@ namespace TikTokLiveGame
                     actor.EndPkArena();
                 }
             }
+            bossDanStackByUser.Clear();
+            bossDragonCurHpByUser.Clear();
+            bossDragonMaxHpByUser.Clear();
+            bossDragonReviveAtByUser.Clear();
+            bossDragonStartLevelByUser.Clear();
+            pendingBossBuffVoices.Clear();
             ClearSpotlight();
             cameraController?.SetBossLock(false);
             ActiveBossState = null;
-            nextBossAt = Time.unscaledTime + BossIntervalSeconds;
+            nextBossAt = GetNextQuarterHourUnscaledTime();
+            if (bossDefeated)
+            {
+                expRainDoubleUntil = Mathf.Min(Time.unscaledTime + PostBossDoubleExpDuration, nextBossAt);
+                nextExpRainAt = Time.unscaledTime + ExpRainIntervalSeconds;
+                FeedMessage?.Invoke("🌧️ Chế độ Boss kết thúc! MƯA HẠT EXP x2 đã bật trong 5 phút (tối đa tới mốc Boss kế tiếp)!", new Color(1f, 0.88f, 0.25f));
+            }
             DragonPersistence.SaveAll(players.Values);
             CheckTop5Overtake();
         }
 
-        private List<DragonPlayerData> GetEligibleBossParticipants()
+        private void ApplyDamageToBossParticipant(
+            DragonPlayerData td,
+            DragonActor ta,
+            float dmg,
+            Vector3 bossCenter,
+            Color bossColor,
+            float elapsed,
+            HashSet<string> requireMin20Sk,
+            string skillName)
+        {
+            float effMax = Mathf.Max(1f, DragonCatalog.GetMaxHp(td));
+            bossDragonMaxHpByUser[td.userId] = effMax;
+            float curHp = bossDragonCurHpByUser.TryGetValue(td.userId, out float ch) ? ch : effMax;
+            float nextHp = Mathf.Max(0f, curHp - dmg);
+            bossDragonCurHpByUser[td.userId] = nextHp;
+
+            int shownDmg = Mathf.Max(1, Mathf.RoundToInt(dmg));
+            ta.PlayPkHitReact(bossCenter, 0.55f, bossColor);
+            ta.SpawnPkDamagePopup(shownDmg, false, ta.VisualCenter);
+
+            if (nextHp <= 0f)
+            {
+                bossDragonReviveAtByUser[td.userId] = elapsed + 10.0f;
+                requireMin20Sk.Add(td.userId);
+                ta.SetDimmed(true);
+            }
+
+            int danStack = bossDanStackByUser.TryGetValue(td.userId, out int ds) ? ds : 0;
+            ta.SetBossDragonHpHud(true, nextHp / effMax, nextHp <= 0f, danStack);
+        }
+
+        private DragonPlayerData SelectBossAggroTarget(
+            Dictionary<string, long> damageByUser,
+            List<DragonPlayerData> participants,
+            HashSet<string> requireMin20Sk)
+        {
+            List<DragonPlayerData> alive = new(participants.Count);
+            for (int i = 0; i < participants.Count; i++)
+            {
+                DragonPlayerData pd = participants[i];
+                if (pd == null || pd.sk <= 0 || bossDragonReviveAtByUser.ContainsKey(pd.userId)) continue;
+                if (requireMin20Sk.Contains(pd.userId) && pd.sk < 20) continue;
+                alive.Add(pd);
+            }
+            if (alive.Count == 0) return null;
+
+            // V2.6 Section 4.7 Aggro weights: TOP1 20%, TOP2 15%, TOP3 10%, TOP4 5%, TOP5 5%, Random alive 45%
+            float[] topWeights = { 0.20f, 0.15f, 0.10f, 0.05f, 0.05f };
+            List<string> topAliveIds = damageByUser
+                .Where(kv => alive.Any(a => a.userId == kv.Key))
+                .OrderByDescending(kv => kv.Value)
+                .Take(5)
+                .Select(kv => kv.Key)
+                .ToList();
+
+            float totalWeight = 0.45f; // Random pool weight
+            for (int i = 0; i < topAliveIds.Count && i < topWeights.Length; i++)
+                totalWeight += topWeights[i];
+
+            float roll = UnityEngine.Random.Range(0f, totalWeight);
+            float acc = 0f;
+            for (int i = 0; i < topAliveIds.Count && i < topWeights.Length; i++)
+            {
+                acc += topWeights[i];
+                if (roll < acc)
+                {
+                    DragonPlayerData match = alive.FirstOrDefault(a => a.userId == topAliveIds[i]);
+                    if (match != null) return match;
+                }
+            }
+            return alive[UnityEngine.Random.Range(0, alive.Count)];
+        }
+
+        private List<DragonPlayerData> GetEligibleBossParticipants(HashSet<string> requireMin20Sk = null)
         {
             return players.Values
                 .Where(d => d != null &&
-                            DragonCatalog.GetSkState(d.sk) >= SkState.Normal &&
+                            d.sk >= 20 &&
                             actors.TryGetValue(d.userId, out DragonActor a) && a != null)
-                .OrderByDescending(d => d.level)
-                .ThenByDescending(d => DragonCatalog.GetEffectiveAtk(d))
+                .OrderByDescending(d => d.sk)
+                .ThenByDescending(d => DragonCatalog.GetPowerScore(d))
+                .Take(MaxVisibleDragonsOnMap)
                 .ToList();
         }
 
@@ -2202,6 +2978,7 @@ namespace TikTokLiveGame
             Vector3 bossCenter,
             PkBattleVfx vfx,
             HashSet<string> onFieldIds,
+            HashSet<string> requireMin20Sk,
             bool queueAfterMilestoneVoice,
             ref float wideViewResumeAt,
             ref float nextSpotlightCastAt,
@@ -2221,10 +2998,7 @@ namespace TikTokLiveGame
             cameraController?.FocusOn(bossCenter, 4.4f, 14.6f);
 
             if (activeBossActor != null)
-            {
                 activeBossActor.PlayGiftBurst();
-                activeBossActor.ShowFloatingText("🔥 CUỒNG NỘ DIỆT THẾ! (-20 SK)", new Color(1f, 0.30f, 0.18f), 3.0f);
-            }
 
             DragonSfxPlayer.Instance?.PlayRoar(0.56f);
             DragonSfxPlayer.Instance?.PlayElementSkill(bossSp.Element, 0.28f);
@@ -2235,26 +3009,25 @@ namespace TikTokLiveGame
             {
                 if (!players.TryGetValue(uid, out DragonPlayerData pd) || pd == null) continue;
                 pd.sk = Mathf.Max(0, pd.sk - 20);
+                SyncDragonBossHpOnStatChange(pd);
                 if (actors.TryGetValue(uid, out DragonActor pa) && pa != null)
                 {
                     pa.RefreshVisuals();
                     pa.PlayPkHitReact(bossCenter, 1.35f, bossSp.AuraColor);
-                    if (DragonCatalog.GetSkState(pd.sk) == SkState.Exhausted)
+                    if (pd.sk < 20)
                     {
+                        requireMin20Sk.Add(uid);
                         leftFromRage.Add(pd);
+                        pa.UpdateBossSkillCooldownHud(false);
                         RemoveDragonFromBossField(pa, bossCenter);
                         onFieldIds.Remove(uid);
                     }
                     else
                     {
-                        pa.ShowFloatingText("-20 SK (Trúng Nộ Boss!)", new Color(1f, 0.36f, 0.25f), 2.4f);
                     }
                 }
             }
             nextFormationRefreshAt = elapsed;
-
-            BannerMessage?.Invoke($"💥 BOSS {bossTitle.ToUpperInvariant()} ĐẦY NỘ! Xả đại chiêu toàn bản đồ (-20 SK tất cả rồng)!");
-            FeedMessage?.Invoke($"CUỒNG NỘ: Boss {bossTitle} xả đại chiêu toàn bản đồ! Tất cả rồng trên sân bị trừ 20 SK!", new Color(1f, 0.35f, 0.22f));
 
             string[] rageVoices =
             {
@@ -2401,7 +3174,6 @@ namespace TikTokLiveGame
             targetActor.FaceWorldPoint(bossCenter);
             if (activeBossActor != null)
                 activeBossActor.BossTurnToward(targetActor.transform.position);
-            targetActor.ShowFloatingText($"TOP {rank} SÁT THƯƠNG! ({entry.SharePct:0.#}%)", Color.yellow, 2.8f);
 
             string spokenOwner = DragonNameFilter.SpeakableName(target.nickname);
             string[] lines = rank switch
@@ -2460,7 +3232,7 @@ namespace TikTokLiveGame
                 DragonPlayerData picked = calloutPool[cursor++ % calloutPool.Count];
                 DragonSpecies sp = DragonCatalog.GetSpecies(picked.speciesId);
                 string spokenOwner = DragonNameFilter.SpeakableName(picked.nickname);
-                bool hasBuff = bossDmgBonusPctByUser.TryGetValue(picked.userId, out int curPct) && curPct > 0;
+                bool hasBuff = bossDanStackByUser.TryGetValue(picked.userId, out int curPct) && curPct > 0;
 
                 string[] personalLines = hasBuff
                     ? new[]
@@ -2496,13 +3268,15 @@ namespace TikTokLiveGame
         {
             Vector2 delta = (Vector2)(actor.HomePosition - center);
             float dist = delta.magnitude;
-            // Keep dragons moving around the Boss within a balanced radius [4.8 .. 11.8]
-            if (dist >= 4.8f && dist <= 11.8f) return;
+            // Keep dragons in the lower semicircle around the Boss [4.8 .. 11.8], leaving the upper half empty
+            if (delta.y <= -1.2f && dist >= 4.8f && dist <= 11.8f) return;
 
-            float goldenAngle = indexHint * 2.39996f + UnityEngine.Random.Range(-0.25f, 0.25f);
+            float t = (indexHint * 0.6180339887f) % 1f;
+            float angle = Mathf.Lerp(-Mathf.PI * 0.92f, -Mathf.PI * 0.08f, t) + UnityEngine.Random.Range(-0.08f, 0.08f);
+            angle = Mathf.Clamp(angle, -Mathf.PI * 0.94f, -Mathf.PI * 0.06f);
             float rx = UnityEngine.Random.Range(5.4f, 10.6f);
             float ry = UnityEngine.Random.Range(4.0f, 8.0f);
-            Vector3 scattered = center + new Vector3(Mathf.Cos(goldenAngle) * rx, Mathf.Sin(goldenAngle) * ry, 0f);
+            Vector3 scattered = center + new Vector3(Mathf.Cos(angle) * rx, Mathf.Sin(angle) * ry, 0f);
             actor.SetHomePosition(scattered);
         }
 
@@ -2544,7 +3318,6 @@ namespace TikTokLiveGame
             actor.EndPkArena();
             actor.UpdateBossSkillCooldownHud(false);
             actor.SetActorVisible(false);
-            actor.ShowFloatingText("ĐÓI BỤNG • RỜI SÂN!", new Color(1f, 0.45f, 0.45f), 2.8f);
         }
 
         private void AnnounceBossDragonsLeftField(List<DragonPlayerData> leftList)
@@ -2627,7 +3400,7 @@ namespace TikTokLiveGame
         }
 
         private void AwardBossRaidRewardsAndStageHeroes(
-            Dictionary<string, long> damageByUser, long bossMaxHp, string killerUserId, string bossTitle, Vector3 bossCenter,
+            Dictionary<string, long> damageByUser, long bossMaxHp, string killerUserId, string bossTitle, Vector3 bossCenter, bool bossKilled,
             out DragonPlayerData top1Player, out DragonPlayerData killerPlayer,
             out DragonActor top1HeroActor, out DragonActor killerHeroActor,
             out bool twoDistinctHeroes, out string voice1, out string voice2)
@@ -2640,71 +3413,66 @@ namespace TikTokLiveGame
             voice1 = string.Empty;
             voice2 = string.Empty;
 
-            List<KeyValuePair<string, long>> ranked = damageByUser.OrderByDescending(k => k.Value).ToList();
-            long totalDmg = 0;
-            for (int i = 0; i < ranked.Count; i++) totalDmg += ranked[i].Value;
-            long refHp = System.Math.Max(1L, System.Math.Max(bossMaxHp, totalDmg));
+            List<KeyValuePair<string, long>> ranked = damageByUser
+                .Where(k => k.Value > 0)
+                .OrderByDescending(k => k.Value)
+                .ToList();
+            long refHp = System.Math.Max(1L, bossMaxHp);
 
             string top1Uid = ranked.Count > 0 ? ranked[0].Key : null;
-            if (string.IsNullOrEmpty(killerUserId)) killerUserId = top1Uid;
+            if (bossKilled && string.IsNullOrEmpty(killerUserId)) killerUserId = top1Uid;
 
             bool anyLeveledUp = false;
-            int top1PermHp = 0, top1PermAtk = 0;
-            int killerPermHp = 0, killerPermAtk = 0;
+            int top1TotalExp = 0;
+            int killerTotalExp = 0;
 
             for (int i = 0; i < ranked.Count; i++)
             {
                 string uid = ranked[i].Key;
                 if (!players.TryGetValue(uid, out DragonPlayerData p) || p == null) continue;
 
-                // Level-scaled default EXP per 1% Boss damage (min 100 EXP), tuned so 5% Boss damage = 1 level up.
-                int expForOneLevel = DragonCatalog.GetExpToNextLevel(p.level);
-                double defaultExpPerPct = System.Math.Max(100.0, expForOneLevel * 0.20);
-                double dmgPct = ranked[i].Value * 100.0 / refHp;
-                long rawExp = (long)System.Math.Round(defaultExpPerPct * dmgPct);
-                int gainedExp = (int)System.Math.Clamp(System.Math.Max(100L, rawExp), 100L, 1_000_000_000L);
+                // V2.8 Section 4.11 & 4.12: Snapshot StartLevel, RequiredEXP = 25 * StartLevel^2, single ROUND at end
+                int startLv = Mathf.Clamp(bossDragonStartLevelByUser.TryGetValue(uid, out int slv) ? slv : p.level, 1, DragonCatalog.MaxLevel);
+                double requiredExp = 25.0 * startLv * startLv;
+                double decay = DragonCatalog.GetBossExpDecay(startLv);
+                double contributionRatio = ranked[i].Value / (double)refHp;
+                double damageRewardExp = requiredExp * contributionRatio * DragonCatalog.BossDamageExpMultiplier * decay;
 
-                bool isTop1 = uid == top1Uid;
-                bool isKiller = uid == killerUserId;
+                bool isTop1 = bossKilled && uid == top1Uid;
+                bool isKiller = bossKilled && uid == killerUserId;
 
-                // Permanent HP & ATK rewards for Top 5 Damage Dealers + Boss Killer
-                int permHp = i switch { 0 => 1000, 1 => 600, 2 => 400, 3 => 200, 4 => 200, _ => 0 };
-                int permAtk = i switch { 0 => 150, 1 => 90, 2 => 60, 3 => 30, 4 => 30, _ => 0 };
-                if (isKiller)
-                {
-                    permHp += 500;
-                    permAtk += 80;
-                }
-                p.bonusHp += permHp;
-                p.bonusAtk += permAtk;
-                if (isTop1) { top1PermHp = permHp; top1PermAtk = permAtk; }
-                if (isKiller) { killerPermHp = permHp; killerPermAtk = permAtk; }
+                double rankRatio = bossKilled ? DragonCatalog.GetBossRankExpRatio(i + 1) : 0.0;
+                double lastHitRatio = isKiller ? DragonCatalog.BossLastHitExpRatio : 0.0;
+                double rankRewardExp = requiredExp * rankRatio * decay;
+                double lastHitRewardExp = requiredExp * lastHitRatio * decay;
 
-                int bonusSk = isTop1 ? 40 : (isKiller ? 35 : (i < 3 ? 25 : 12));
-                p.sk += bonusSk;
+                int totalGainedExp = System.Math.Max(0, (int)System.Math.Round(damageRewardExp + rankRewardExp + lastHitRewardExp));
+                if (isTop1) top1TotalExp = totalGainedExp;
+                if (isKiller) killerTotalExp = totalGainedExp;
 
-                DragonCatalog.ApplyExp(p, gainedExp, out bool lvUp, out _);
+                DragonCatalog.ApplyExp(p, totalGainedExp, out bool lvUp, out _);
                 if (lvUp) anyLeveledUp = true;
 
                 if (actors.TryGetValue(uid, out DragonActor actor) && actor != null)
                 {
                     actor.RefreshVisuals();
                     actor.PlayGiftBurst();
-                    string permTxt = permHp > 0 ? $" +{permHp}HP +{permAtk}ATK" : "";
                     string badge = (isTop1 && isKiller)
-                        ? "MVP + KILL BOSS! "
+                        ? "ĐỒ LONG CHIẾN THẦN! "
                         : isTop1
-                            ? "TOP 1 ST! "
+                            ? "CHIẾN THẦN (TOP 1)! "
                             : isKiller
-                                ? "KILL BOSS! "
+                                ? "ĐỒ LONG (LAST HIT)! "
                                 : "";
                     Color txtCol = (isTop1 || isKiller) ? Color.yellow : new Color(0.45f, 1f, 0.75f);
-                    actor.ShowFloatingText($"{badge}+{gainedExp:N0} EXP{permTxt}", txtCol, 6.0f);
+                    actor.ShowFloatingText($"{badge}+{totalGainedExp:N0} EXP", txtCol, 6.0f);
                 }
             }
 
             if (anyLeveledUp)
                 DragonSfxPlayer.Instance?.PlayLevelUp(0.45f);
+
+            if (!bossKilled) return;
 
             top1Player = !string.IsNullOrEmpty(top1Uid) && players.TryGetValue(top1Uid, out DragonPlayerData t1) ? t1 : null;
             killerPlayer = !string.IsNullOrEmpty(killerUserId) && players.TryGetValue(killerUserId, out DragonPlayerData kl) ? kl : top1Player;
@@ -2735,9 +3503,9 @@ namespace TikTokLiveGame
             {
                 double t1Pct = ranked[0].Value * 100.0 / refHp;
                 ActiveBossState.Top1Nickname = DragonNameFilter.MaskBanned(top1Player.nickname);
-                ActiveBossState.Top1Summary = $"{ranked[0].Value:N0} ST ({t1Pct:0.#}%) • +{top1PermHp} HP +{top1PermAtk} ATK vĩnh viễn";
+                ActiveBossState.Top1Summary = $"{ranked[0].Value:N0} ST ({t1Pct:0.#}%) • Danh hiệu Chiến Thần • +{top1TotalExp:N0} EXP";
                 ActiveBossState.KillerNickname = killerPlayer != null ? DragonNameFilter.MaskBanned(killerPlayer.nickname) : ActiveBossState.Top1Nickname;
-                ActiveBossState.KillerSummary = $"+{killerPermHp} HP +{killerPermAtk} ATK vĩnh viễn";
+                ActiveBossState.KillerSummary = $"Danh hiệu Đồ Long • +{killerTotalExp:N0} EXP";
                 ActiveBossState.TwoDistinctHeroes = twoDistinctHeroes;
             }
 
@@ -2749,20 +3517,20 @@ namespace TikTokLiveGame
 
                 if (!twoDistinctHeroes)
                 {
-                    BannerMessage?.Invoke($"CÚ ĐÚP TOP 1 ST & KILL BOSS: {maskedTop1} (+{top1PermHp} HP +{top1PermAtk} ATK vĩnh viễn)!");
-                    FeedMessage?.Invoke($"CÚ ĐÚP BOSS: {maskedTop1} đạt TOP 1 ST ({top1Pct:0.#}%) & KẾT LIỄU (+{top1PermHp} HP +{top1PermAtk} ATK vĩnh viễn)!", Color.yellow);
-                    voice1 = $"Boss {bossTitle} đã nổ tung! Vinh danh {spokenTop1} lập cú đúp vừa đứng Top 1 sát thương vừa tự tay kết liễu Boss, thưởng lớn máu và tấn công vĩnh viễn!";
+                    BannerMessage?.Invoke($"ĐỒ LONG CHIẾN THẦN: {maskedTop1} (+{top1TotalExp:N0} EXP)!");
+                    FeedMessage?.Invoke($"ĐỒ LONG CHIẾN THẦN: {maskedTop1} ({top1Pct:0.#}% ST • +{top1TotalExp:N0} EXP)!", Color.yellow);
+                    voice1 = $"Boss {bossTitle} đã nổ tung! Vinh danh Đồ Long Chiến Thần {spokenTop1} lập cú đúp vừa đứng Top 1 sát thương vừa tự tay kết liễu Boss, nhận {top1TotalExp:N0} kinh nghiệm!";
                 }
                 else
                 {
                     string maskedKiller = DragonNameFilter.MaskBanned(killerPlayer.nickname);
                     string spokenKiller = DragonNameFilter.SpeakableName(killerPlayer.nickname);
-                    BannerMessage?.Invoke($"TOP 1 ST: {maskedTop1} (+{top1PermHp}HP +{top1PermAtk}ATK) • KILL BOSS: {maskedKiller} (+{killerPermHp}HP +{killerPermAtk}ATK)");
-                    FeedMessage?.Invoke($"TOP 1 Sát Thương: {maskedTop1} ({top1Pct:0.#}% • +{top1PermHp} HP +{top1PermAtk} ATK vĩnh viễn)", Color.yellow);
-                    FeedMessage?.Invoke($"Người Kill Boss: {maskedKiller} (+{killerPermHp} HP +{killerPermAtk} ATK vĩnh viễn)", new Color(0.45f, 0.95f, 1f));
+                    BannerMessage?.Invoke($"CHIẾN THẦN: {maskedTop1} (+{top1TotalExp:N0} EXP) • ĐỒ LONG: {maskedKiller} (+{killerTotalExp:N0} EXP)");
+                    FeedMessage?.Invoke($"Chiến Thần (TOP 1 ST): {maskedTop1} ({top1Pct:0.#}% • +{top1TotalExp:N0} EXP)", Color.yellow);
+                    FeedMessage?.Invoke($"Đồ Long (Last Hit): {maskedKiller} (+{killerTotalExp:N0} EXP)", new Color(0.45f, 0.95f, 1f));
 
-                    voice1 = $"Boss {bossTitle} đã gục ngã! Vinh danh quán quân Top 1 sát thương {spokenTop1}, nhận {top1PermHp} máu và {top1PermAtk} công lực vĩnh viễn!";
-                    voice2 = $"Và xin gọi tên sát thủ {spokenKiller}, người đã tung đòn chí mạng cuối cùng kết liễu Boss ngoạn mục!";
+                    voice1 = $"Boss {bossTitle} đã gục ngã! Vinh danh Chiến Thần Top 1 sát thương {spokenTop1}, nhận {top1TotalExp:N0} kinh nghiệm!";
+                    voice2 = $"Và xin gọi tên Đồ Long {spokenKiller}, người đã tung đòn chí mạng kết liễu Boss ngoạn mục, nhận {killerTotalExp:N0} kinh nghiệm!";
                 }
             }
             else
@@ -2774,12 +3542,17 @@ namespace TikTokLiveGame
         private DragonPlayerData GetRandomOpponent(DragonPlayerData attacker)
         {
             if (attacker == null) return null;
-            List<DragonPlayerData> sameLevel = players.Values
-                .Where(p => p.userId != attacker.userId && p.level == attacker.level)
+            List<DragonPlayerData> eligible = players.Values
+                .Where(p => p.userId != attacker.userId && p.sk >= 20)
                 .ToList();
-            if (sameLevel.Count > 0)
-                return sameLevel[UnityEngine.Random.Range(0, sameLevel.Count)];
-            return GetRandomDragon(attacker.userId);
+            if (eligible.Count == 0) return null;
+
+            // Prioritize same-level (or closest-level) opponent
+            int minDiff = eligible.Min(p => Mathf.Abs(p.level - attacker.level));
+            List<DragonPlayerData> closest = eligible
+                .Where(p => Mathf.Abs(p.level - attacker.level) == minDiff)
+                .ToList();
+            return closest[UnityEngine.Random.Range(0, closest.Count)];
         }
 
         private DragonPlayerData FindOpponent(DragonPlayerData attacker, string query)
@@ -2792,8 +3565,18 @@ namespace TikTokLiveGame
                  (!string.IsNullOrEmpty(p.nickname) && p.nickname.ToLowerInvariant().Contains(q))));
         }
 
+        private bool IsPkRateLimited()
+        {
+            float now = Time.unscaledTime;
+            while (recentPkTimestamps.Count > 0 && now - recentPkTimestamps.Peek() >= ArenaPkCooldownSeconds)
+                recentPkTimestamps.Dequeue();
+            return recentPkTimestamps.Count >= MaxPkMatchesPerMinute;
+        }
+
         private void ExecutePk(DragonPlayerData attacker, DragonPlayerData defender)
         {
+            if (attacker == null || defender == null || attacker.sk < 30 || defender.sk < 20) return;
+            recentPkTimestamps.Enqueue(Time.unscaledTime);
             attacker.LastPkTime = Time.unscaledTime;
             attacker.sk = Mathf.Max(0, attacker.sk - DragonCatalog.PkSkCost);
 
@@ -2852,48 +3635,72 @@ namespace TikTokLiveGame
             {
                 attacker.wins++;
                 defender.losses++;
-                if (!(attacker.level > 10 && defender.level < 10))
-                {
-                    expGained = 50 + defender.level * 15;
-                    if (attacker.level < defender.level) expGained = Mathf.RoundToInt(expGained * 1.5f);
-                    DragonCatalog.ApplyExp(attacker, expGained, out _, out _);
-                }
+                expGained = 50 + defender.level * 15;
+                if (attacker.level < defender.level) expGained = Mathf.RoundToInt(expGained * 1.5f);
+                DragonCatalog.ApplyExp(attacker, expGained, out _, out _);
             }
             else
             {
                 attacker.losses++;
                 defender.wins++;
                 attacker.sk = Mathf.Max(0, attacker.sk - DragonCatalog.PkLoseExtraSkPenalty);
-                if (!(defender.level > 10 && attacker.level < 10))
-                {
-                    expGained = 50 + attacker.level * 15;
-                    if (defender.level < attacker.level) expGained = Mathf.RoundToInt(expGained * 1.5f);
-                    DragonCatalog.ApplyExp(defender, expGained, out _, out _);
-                }
+                expGained = 50 + attacker.level * 15;
+                if (defender.level < attacker.level) expGained = Mathf.RoundToInt(expGained * 1.5f);
+                DragonCatalog.ApplyExp(defender, expGained, out _, out _);
             }
 
             if (actors.TryGetValue(attacker.userId, out DragonActor actorA) &&
                 actors.TryGetValue(defender.userId, out DragonActor actorD))
             {
-                arenaQueue.Enqueue(new ArenaTask
+                bool useFullArena = !isArenaRunning && (Time.unscaledTime - lastArenaPkAt >= ArenaPkCooldownSeconds);
+                if (useFullArena)
                 {
-                    PkRequest = new PkMatchRequest
+                    lastArenaPkAt = Time.unscaledTime;
+                    arenaQueue.Enqueue(new ArenaTask
                     {
-                        Attacker = attacker,
-                        Defender = defender,
-                        ActorA = actorA,
-                        ActorD = actorD,
-                        AttackerWon = attackerWon,
-                        ExpGained = expGained,
-                        EndHpPctA = Mathf.Clamp01((float)Mathf.Max(0, hpA) / maxHpA),
-                        EndHpPctD = Mathf.Clamp01((float)Mathf.Max(0, hpD) / maxHpD),
-                        MultA = multA,
-                        MultD = multD,
-                        Hits = hits
+                        PkRequest = new PkMatchRequest
+                        {
+                            Attacker = attacker,
+                            Defender = defender,
+                            ActorA = actorA,
+                            ActorD = actorD,
+                            AttackerWon = attackerWon,
+                            ExpGained = expGained,
+                            EndHpPctA = Mathf.Clamp01((float)Mathf.Max(0, hpA) / maxHpA),
+                            EndHpPctD = Mathf.Clamp01((float)Mathf.Max(0, hpD) / maxHpD),
+                            MultA = multA,
+                            MultD = multD,
+                            Hits = hits
+                        }
+                    });
+                    if (!isArenaRunning)
+                        StartCoroutine(ProcessArenaQueue());
+                }
+                else
+                {
+                    // Fast Map PK: show overhead PK icon on both dragons, no camera lock / arena mode
+                    actorA.ShowOverheadPkIcon(2.8f);
+                    actorD.ShowOverheadPkIcon(2.8f);
+                    actorA.PlayGiftBurst();
+                    actorD.PlayGiftBurst();
+                    if (attackerWon)
+                    {
+                        actorA.ShowFloatingText($"PK THẮNG +{expGained} EXP!", new Color(0.35f, 1f, 0.55f), 2.8f);
+                        actorD.ShowFloatingText("PK THUA!", new Color(1f, 0.45f, 0.45f), 2.5f);
                     }
-                });
-                if (!isArenaRunning)
-                    StartCoroutine(ProcessArenaQueue());
+                    else
+                    {
+                        actorA.ShowFloatingText("PK THUA (-30 SK)!", new Color(1f, 0.45f, 0.45f), 2.8f);
+                        actorD.ShowFloatingText(expGained > 0 ? $"THỦ THẮNG +{expGained} EXP!" : "THỦ THẮNG!", Color.cyan, 2.8f);
+                    }
+                    DragonSfxPlayer.Instance?.PlayPkIcon(0.35f);
+                    string spokenAtk = DragonNameFilter.SpeakableName(attacker.nickname);
+                    string spokenDef = DragonNameFilter.SpeakableName(defender.nickname);
+                    string shortVoice = attackerWon
+                        ? $"{spokenAtk} khiêu chiến thắng!"
+                        : $"{spokenDef} thủ thắng!";
+                    DragonVoicePlayer.Instance?.Say(shortVoice, false);
+                }
             }
 
             string resultMsg = attackerWon
@@ -2905,6 +3712,18 @@ namespace TikTokLiveGame
             BannerMessage?.Invoke(resultMsg);
             DragonPersistence.SaveAll(players.Values);
             CheckTop5Overtake();
+        }
+
+        private static float GetDragonBaseVisualScale(int level)
+        {
+            DragonEvolutionStage stage = DragonCatalog.GetEvolutionStage(level);
+            float stageBonus = stage switch
+            {
+                DragonEvolutionStage.ThieuLong => 0.25f,
+                DragonEvolutionStage.CuLong => 0.50f,
+                _ => 0f
+            };
+            return 1.2f + Mathf.Clamp(level - 1, 0, DragonCatalog.MaxLevel - 1) * 0.02f + stageBonus;
         }
 
         private System.Collections.IEnumerator PkArenaRoutine(
@@ -2920,16 +3739,19 @@ namespace TikTokLiveGame
             SetFocusedOrder(11f, attacker.userId, defender.userId);
 
             Vector3 arenaCenter = (actorA.transform.position + actorD.transform.position) * 0.5f;
-            float maxScale = Mathf.Max(
-                1.2f + Mathf.Min(Mathf.Max(0, attacker.level - 1), 40) * 0.06f,
-                1.2f + Mathf.Min(Mathf.Max(0, defender.level - 1), 40) * 0.06f);
-            float sideOffset = 1.85f + 0.35f * maxScale;
+            float baseScaleA = GetDragonBaseVisualScale(attacker.level);
+            float baseScaleD = GetDragonBaseVisualScale(defender.level);
+            const float targetPkScale = 1.95f;
+            float pkMultA = Mathf.Clamp(targetPkScale / Mathf.Max(0.5f, baseScaleA), 0.65f, 1.75f);
+            float pkMultD = Mathf.Clamp(targetPkScale / Mathf.Max(0.5f, baseScaleD), 0.65f, 1.75f);
+
+            const float sideOffset = 2.15f;
             Vector3 leftPos = arenaCenter + new Vector3(-sideOffset, -0.25f, 0f);
             Vector3 rightPos = arenaCenter + new Vector3(sideOffset, -0.25f, 0f);
 
             float aspect = Camera.main != null ? Camera.main.aspect : 0.5625f;
-            float halfSpanX = sideOffset + 1.45f * maxScale;
-            float requiredOrtho = Mathf.Max(7.2f, halfSpanX / Mathf.Max(0.4f, aspect));
+            float halfSpanX = sideOffset + 1.55f;
+            float requiredOrtho = Mathf.Clamp(halfSpanX / Mathf.Max(0.4f, aspect), 4.6f, 8.8f);
 
             int hitCount = hits != null ? hits.Count : 0;
             const float firstHitAt = 0.9f;
@@ -2941,7 +3763,9 @@ namespace TikTokLiveGame
 
             cameraController?.FocusOn(arenaCenter, clashDuration + 3.5f, requiredOrtho);
             actorA.SetPkArenaPose(leftPos, true, clashDuration + 3.2f);
+            actorA.MoveToPkCenter(leftPos, pkMultA);
             actorD.SetPkArenaPose(rightPos, false, clashDuration + 3.2f);
+            actorD.MoveToPkCenter(rightPos, pkMultD);
 
             GameObject clashObj = new("PkClashIcon");
             activePkClashObj = clashObj;
@@ -2969,6 +3793,7 @@ namespace TikTokLiveGame
                 TimeLeft = clashDuration,
                 IsVictoryPhase = false
             };
+            FocusedDragonChanged?.Invoke(attacker);
 
             float elapsed = 0f;
             int nextHitIdx = 0;
@@ -2980,6 +3805,7 @@ namespace TikTokLiveGame
             float targetHpPctA = 1f;
             float targetHpPctD = 1f;
             bool pkVoiceTriggered = false;
+            bool switchedFocusToDefender = false;
             Color atkHpCol = new(0.25f, 0.92f, 0.45f);
             Color defHpCol = new(1f, 0.35f, 0.35f);
             actorA.SetPkHud(true, 1f, multA, atkHpCol);
@@ -2990,6 +3816,12 @@ namespace TikTokLiveGame
             {
                 float dt = Mathf.Min(Time.deltaTime, 0.05f);
                 elapsed += dt;
+
+                if (!switchedFocusToDefender && elapsed >= clashDuration * 0.5f)
+                {
+                    switchedFocusToDefender = true;
+                    FocusedDragonChanged?.Invoke(defender);
+                }
 
                 if (!pkVoiceTriggered && elapsed >= voiceTriggerAt)
                 {
@@ -3081,6 +3913,7 @@ namespace TikTokLiveGame
             {
                 actorD.SetActorVisible(false);
                 SetSpotlight(attacker.userId);
+                FocusedDragonChanged?.Invoke(attacker);
                 actorA.RefreshVisuals();
                 actorA.MoveToPkCenter(winCenter, 1.5f);
                 actorA.PlayGiftBurst();
@@ -3091,6 +3924,7 @@ namespace TikTokLiveGame
             {
                 actorA.SetActorVisible(false);
                 SetSpotlight(defender.userId);
+                FocusedDragonChanged?.Invoke(defender);
                 actorD.RefreshVisuals();
                 actorD.MoveToPkCenter(winCenter, 1.5f);
                 actorD.PlayGiftBurst();
@@ -3287,13 +4121,12 @@ namespace TikTokLiveGame
                         string giftMention = isMeatName ? "thịt rồng thượng hạng" : $"{v.GiftName} đổi thịt rồng thượng hạng";
                         string[] vipLines =
                         {
-                            $"Cảm ơn {spokenVipOwner} đã buff {giftMention}! {v.DragonName} ăn no căng bụng, thực lực đại tăng!",
-                            $"Quá đẳng cấp {spokenVipOwner} ơi! Nhờ {giftMention} mà {v.DragonName} được cộng 500 máu, 80 tấn công, chuẩn bị đi càn quét!",
-                            $"{spokenVipOwner} vừa gửi {giftMention} xịn xò! {v.DragonName} thực lực đại tăng, phen này đối thủ tới công chuyện rồi!",
-                            $"Xin cảm ơn cao thủ {spokenVipOwner} với phần {giftMention}! {v.DragonName} tăng vĩnh viễn 500 máu và 80 công, gầm vang trời đất!",
-                            $"Đỉnh nóc kịch trần {spokenVipOwner} ơi! {v.DragonName} vừa húp trọn {giftMention}, thực lực đại tăng không đối thủ!",
-                            $"Trời ơi đất hỡi {spokenVipOwner} ơi! {v.DragonName} ăn thịt rồng thượng hạng xong cơ bắp cuồn cuộn, tăng 500 máu 80 công!",
-                            $"{spokenVipOwner} tiếp tế hẳn {giftMention}! {v.DragonName} thực lực đại tăng, chuẩn bị làm gỏi cả bản đồ!"
+                            $"Cảm ơn {spokenVipOwner} đã buff {giftMention}! {v.DragonName} thực lực tăng mạnh!",
+                            $"Quá đẳng cấp {spokenVipOwner} ơi! Nhờ {giftMention} mà {v.DragonName} thực lực tăng mạnh, chuẩn bị càn quét!",
+                            $"{spokenVipOwner} vừa gửi {giftMention}! {v.DragonName} thực lực tăng mạnh, đối thủ tới công chuyện rồi!",
+                            $"Cảm ơn cao thủ {spokenVipOwner} với phần {giftMention}! {v.DragonName} thực lực tăng mạnh, gầm vang trời đất!",
+                            $"Đỉnh quá {spokenVipOwner} ơi! {v.DragonName} vừa nhận {giftMention}, thực lực tăng mạnh không đối thủ!",
+                            $"{spokenVipOwner} tiếp tế {giftMention}! {v.DragonName} thực lực tăng mạnh, chuẩn bị làm gỏi cả bản đồ!"
                         };
                         string chosen = PickNonRepeatingVoice("vip", vipLines);
                         DragonVoicePlayer.Instance?.Say(chosen, true);

@@ -6,58 +6,62 @@ namespace TikTokLiveGame
 {
     public static class DragonCatalog
     {
-        public const int BaseHpPerLevel = 1000;
-        public const int BaseAtkPerLevel = 100;
+        public const int MaxLevel = 60;
+        public const int DefaultSk = 100;
+        public const int MaxSk = 500;
+        public const int ExpBase = 25;
         public const int MaxFreeSwaps = 3;
         public const int FreeSwapLevelLimit = 10;
         public const int PkSkCost = 10;
         public const int PkLoseExtraSkPenalty = 20;
-        public const float PkCooldownSeconds = 45f;
-        public const int BreakthroughGiftMinDiamonds = 50;
-        public const int SwapGiftMinDiamonds = 99;
-        public const int VipFoodMinDiamonds = 100;
+        public const float PkCooldownSeconds = 1f;
+        public const int LikeRequired = 50;
+        public const int LikeExpReward = 10;
+        public const int LikeSkReward = 5;
+        public const float LikeCooldownSeconds = 15f;
+        public const int MaxDanStack = 400;
 
         private static readonly DragonSpecies[] SpeciesList =
         {
             // Hoa (3 don he + 1 song he)
-            new("hoa_1", "Hỏa Long Tiểu", DragonElement.Hoa, new Color(1f, 0.55f, 0.35f), new Color(1f, 0.32f, 0.1f)),
-            new("hoa_2", "Xích Diễm Long", DragonElement.Hoa, Color.white, new Color(1f, 0.2f, 0.05f)),
-            new("hoa_3", "Phần Thiên Long", DragonElement.Hoa, new Color(1f, 0.65f, 0.25f), new Color(1f, 0.45f, 0.08f)),
-            new("hoa_4", "Viêm Hoàng Lôi Long", DragonElement.Hoa, new Color(1f, 0.35f, 0.35f), new Color(1f, 0.15f, 0.15f), DragonElement.Loi),
+            new("hoa_1", "Hỏa Long Tiểu", DragonElement.Hoa, new Color(1f, 0.55f, 0.35f), new Color(1f, 0.32f, 0.1f), tendency: DragonTendency.Attack),
+            new("hoa_2", "Xích Diễm Long", DragonElement.Hoa, Color.white, new Color(1f, 0.2f, 0.05f), tendency: DragonTendency.Attack),
+            new("hoa_3", "Phần Thiên Long", DragonElement.Hoa, new Color(1f, 0.65f, 0.25f), new Color(1f, 0.45f, 0.08f), tendency: DragonTendency.Balanced),
+            new("hoa_4", "Viêm Hoàng Lôi Long", DragonElement.Hoa, new Color(1f, 0.35f, 0.35f), new Color(1f, 0.15f, 0.15f), DragonElement.Loi, DragonTendency.Attack),
 
             // Phong (3 don he + 1 song he)
-            new("phong_1", "Thanh Long Thần Tôn", DragonElement.Phong, Color.white, new Color(0.2f, 0.95f, 0.55f)),
-            new("phong_2", "Cuồng Phong Long", DragonElement.Phong, Color.white, new Color(0.15f, 0.9f, 0.7f)),
-            new("phong_3", "Bão Tố Long", DragonElement.Phong, Color.white, new Color(0.35f, 1f, 0.35f)),
-            new("phong_4", "Thiên Phong Thủy Long", DragonElement.Phong, Color.white, new Color(0.4f, 1f, 0.75f), DragonElement.Thuy),
+            new("phong_1", "Thanh Long Thần Tôn", DragonElement.Phong, Color.white, new Color(0.2f, 0.95f, 0.55f), tendency: DragonTendency.Balanced),
+            new("phong_2", "Cuồng Phong Long", DragonElement.Phong, Color.white, new Color(0.15f, 0.9f, 0.7f), tendency: DragonTendency.Attack),
+            new("phong_3", "Bão Tố Long", DragonElement.Phong, Color.white, new Color(0.35f, 1f, 0.35f), tendency: DragonTendency.Balanced),
+            new("phong_4", "Thiên Phong Thủy Long", DragonElement.Phong, Color.white, new Color(0.4f, 1f, 0.75f), DragonElement.Thuy, DragonTendency.Balanced),
 
             // Dia (3 don he + 1 song he)
-            new("dia_1", "Nham Thạch Long", DragonElement.Dia, new Color(0.95f, 0.78f, 0.48f), new Color(0.85f, 0.55f, 0.2f)),
-            new("dia_2", "Hoàng Thổ Long", DragonElement.Dia, new Color(1f, 0.85f, 0.38f), new Color(0.95f, 0.7f, 0.15f)),
-            new("dia_3", "Thiết Giáp Long", DragonElement.Dia, new Color(0.82f, 0.75f, 0.62f), new Color(0.7f, 0.6f, 0.4f)),
-            new("dia_4", "Cự Nham Hỏa Long", DragonElement.Dia, Color.white, new Color(0.8f, 0.45f, 0.18f), DragonElement.Hoa),
+            new("dia_1", "Nham Thạch Long", DragonElement.Dia, new Color(0.95f, 0.78f, 0.48f), new Color(0.85f, 0.55f, 0.2f), tendency: DragonTendency.Defense),
+            new("dia_2", "Hoàng Thổ Long", DragonElement.Dia, new Color(1f, 0.85f, 0.38f), new Color(0.95f, 0.7f, 0.15f), tendency: DragonTendency.Defense),
+            new("dia_3", "Thiết Giáp Long", DragonElement.Dia, new Color(0.82f, 0.75f, 0.62f), new Color(0.7f, 0.6f, 0.4f), tendency: DragonTendency.Defense),
+            new("dia_4", "Cự Nham Hỏa Long", DragonElement.Dia, Color.white, new Color(0.8f, 0.45f, 0.18f), DragonElement.Hoa, DragonTendency.Defense),
 
             // Thuy (3 don he + 1 song he)
-            new("thuy_1", "Thủy Triều Long", DragonElement.Thuy, new Color(0.45f, 0.82f, 1f), new Color(0.15f, 0.65f, 1f)),
-            new("thuy_2", "Hải Vương Long", DragonElement.Thuy, new Color(0.35f, 0.68f, 1f), new Color(0.1f, 0.45f, 1f)),
-            new("thuy_3", "Băng Tuyết Long", DragonElement.Thuy, new Color(0.72f, 0.95f, 1f), new Color(0.45f, 0.9f, 1f)),
-            new("thuy_4", "Thương Hải Băng Lôi", DragonElement.Thuy, new Color(0.4f, 0.9f, 0.95f), new Color(0.15f, 0.8f, 0.9f), DragonElement.Loi),
-            new("thuy_5", "Hàn Băng Long", DragonElement.Thuy, Color.white, new Color(0.35f, 0.88f, 1f)),
+            new("thuy_1", "Thủy Triều Long", DragonElement.Thuy, new Color(0.45f, 0.82f, 1f), new Color(0.15f, 0.65f, 1f), tendency: DragonTendency.Balanced),
+            new("thuy_2", "Hải Vương Long", DragonElement.Thuy, new Color(0.35f, 0.68f, 1f), new Color(0.1f, 0.45f, 1f), tendency: DragonTendency.Defense),
+            new("thuy_3", "Băng Tuyết Long", DragonElement.Thuy, new Color(0.72f, 0.95f, 1f), new Color(0.45f, 0.9f, 1f), tendency: DragonTendency.Balanced),
+            new("thuy_4", "Thương Hải Băng Lôi", DragonElement.Thuy, new Color(0.4f, 0.9f, 0.95f), new Color(0.15f, 0.8f, 0.9f), DragonElement.Loi, DragonTendency.Attack),
+            new("thuy_5", "Hàn Băng Long", DragonElement.Thuy, Color.white, new Color(0.35f, 0.88f, 1f), tendency: DragonTendency.Balanced),
 
             // Quang (1 song he hiem + 1 don he)
-            new("quang_1", "Bạch Kim Thánh Long", DragonElement.Quang, Color.white, new Color(1f, 0.9f, 0.35f), DragonElement.Phong),
-            new("quang_2", "Thánh Quang Long", DragonElement.Quang, Color.white, new Color(1f, 0.95f, 0.55f)),
+            new("quang_1", "Bạch Kim Thánh Long", DragonElement.Quang, Color.white, new Color(1f, 0.9f, 0.35f), DragonElement.Phong, DragonTendency.Balanced),
+            new("quang_2", "Thánh Quang Long", DragonElement.Quang, Color.white, new Color(1f, 0.95f, 0.55f), tendency: DragonTendency.Balanced),
 
             // Am (1 song he hiem + 1 don he)
-            new("am_1", "Hỗn Mang Nguyên Thủy Long", DragonElement.Am, Color.white, new Color(0.55f, 0.2f, 0.9f), DragonElement.Loi),
-            new("am_2", "U Minh Long", DragonElement.Am, Color.white, new Color(0.45f, 0.12f, 0.75f)),
-            new("am_3", "Hàn Băng Hắc Ám Long", DragonElement.Am, Color.white, new Color(0.42f, 0.65f, 1f), DragonElement.Thuy),
+            new("am_1", "Hỗn Mang Nguyên Thủy Long", DragonElement.Am, Color.white, new Color(0.55f, 0.2f, 0.9f), DragonElement.Loi, DragonTendency.Attack),
+            new("am_2", "U Minh Long", DragonElement.Am, Color.white, new Color(0.45f, 0.12f, 0.75f), tendency: DragonTendency.Attack),
+            new("am_3", "Hàn Băng Hắc Ám Long", DragonElement.Am, Color.white, new Color(0.42f, 0.65f, 1f), DragonElement.Thuy, DragonTendency.Balanced),
 
             // Loi (4 don he)
-            new("loi_1", "Lôi Đình Long", DragonElement.Loi, Color.white, new Color(0.22f, 0.76f, 1f)),
-            new("loi_2", "Thiên Lôi Long", DragonElement.Loi, Color.white, new Color(0.25f, 0.82f, 1f)),
-            new("loi_3", "Cuồng Lôi Long", DragonElement.Loi, Color.white, new Color(0.18f, 0.68f, 1f)),
-            new("loi_4", "Tử Lôi Long", DragonElement.Loi, Color.white, new Color(0.35f, 0.75f, 1f))
+            new("loi_1", "Lôi Đình Long", DragonElement.Loi, Color.white, new Color(0.22f, 0.76f, 1f), tendency: DragonTendency.Attack),
+            new("loi_2", "Thiên Lôi Long", DragonElement.Loi, Color.white, new Color(0.25f, 0.82f, 1f), tendency: DragonTendency.Attack),
+            new("loi_3", "Cuồng Lôi Long", DragonElement.Loi, Color.white, new Color(0.18f, 0.68f, 1f), tendency: DragonTendency.Attack),
+            new("loi_4", "Tử Lôi Long", DragonElement.Loi, Color.white, new Color(0.35f, 0.75f, 1f), tendency: DragonTendency.Balanced)
         };
 
         private static readonly HashSet<string> DisabledSpeciesIds = new()
@@ -171,119 +175,298 @@ namespace TikTokLiveGame
 
         public static DragonEvolutionStage GetEvolutionStage(int level)
         {
-            if (level >= 20) return DragonEvolutionStage.CuLong;
-            if (level >= 10) return DragonEvolutionStage.ThieuLong;
+            if (level >= 40) return DragonEvolutionStage.CuLong;
+            if (level >= 20) return DragonEvolutionStage.ThieuLong;
             return DragonEvolutionStage.AuLong;
         }
 
         public static int GetTierForLevel(int level)
         {
-            if (level >= 20) return 3;
-            if (level >= 10) return 2;
+            if (level >= 40) return 3;
+            if (level >= 20) return 2;
             return 1;
         }
 
         public static string StageName(DragonEvolutionStage stage) => stage switch
         {
             DragonEvolutionStage.AuLong => "Ấu Long",
-            DragonEvolutionStage.ThieuLong => "Thiếu Long",
-            DragonEvolutionStage.CuLong => "Cự Long",
+            DragonEvolutionStage.ThieuLong => "Trung Long",
+            DragonEvolutionStage.CuLong => "Trưởng Thành",
             _ => "Ấu Long"
         };
 
+        public static double GetBreakthroughMultiplier(int level)
+        {
+            if (level >= 60) return 27.0;
+            if (level >= 50) return 13.5;
+            if (level >= 40) return 9.0;
+            if (level >= 30) return 4.5;
+            if (level >= 20) return 3.0;
+            if (level >= 10) return 1.5;
+            return 1.0;
+        }
+
+        public static string GetRealmName(int level)
+        {
+            if (level >= 60) return "Long Thần";
+            if (level >= 50) return "Long Vương";
+            if (level >= 40) return "Trưởng Thành";
+            if (level >= 30) return "Trung Long Tinh Anh";
+            if (level >= 20) return "Trung Long";
+            if (level >= 10) return "Ấu Long Tinh Anh";
+            return "Ấu Long";
+        }
+
         public static SkState GetSkState(int sk)
         {
-            if (sk <= 20) return SkState.Exhausted;
+            if (sk <= 0) return SkState.Exhausted;
+            if (sk <= 19) return SkState.Weak;
+            if (sk <= 49) return SkState.Tired;
             if (sk <= 100) return SkState.Normal;
-            if (sk < 150) return SkState.Excited;
-            if (sk < 200) return SkState.Frenzied;
+            if (sk <= 199) return SkState.Excited;
+            if (sk <= 299) return SkState.Strong;
+            if (sk <= 399) return SkState.Frenzied;
+            if (sk <= 499) return SkState.Fierce;
             return SkState.Awakened;
+        }
+
+        public static void GetSkMultipliers(int sk, out float hpMult, out float atkMult)
+        {
+            if (sk <= 0) { hpMult = 0f; atkMult = 0f; return; }
+            if (sk <= 19) { hpMult = 0.80f; atkMult = 0.80f; return; }
+            if (sk <= 49) { hpMult = 0.90f; atkMult = 0.90f; return; }
+            if (sk <= 100) { hpMult = 1.00f; atkMult = 1.00f; return; }
+            if (sk <= 199) { hpMult = 1.05f; atkMult = 1.03f; return; }
+            if (sk <= 299) { hpMult = 1.10f; atkMult = 1.06f; return; }
+            if (sk <= 399) { hpMult = 1.15f; atkMult = 1.09f; return; }
+            if (sk <= 499) { hpMult = 1.20f; atkMult = 1.12f; return; }
+            hpMult = 1.25f;
+            atkMult = 1.15f;
         }
 
         public static string SkStateLabel(SkState state) => state switch
         {
-            SkState.Exhausted => "Kiệt sức (-50% ATK)",
+            SkState.Exhausted => "Kiệt sức (Không chiến đấu)",
+            SkState.Weak => "Yếu ớt (-20% HP | -20% ATK)",
+            SkState.Tired => "Mệt mỏi (-10% HP | -10% ATK)",
             SkState.Normal => "Bình thường",
-            SkState.Excited => "Hưng phấn (+10% ATK)",
-            SkState.Frenzied => "Cuồng nộ (+25% ATK)",
-            SkState.Awakened => "Thức tỉnh (+40% ATK | Đánh trước)",
+            SkState.Excited => "Hưng phấn (+5% HP | +3% ATK)",
+            SkState.Strong => "Sung mãn (+10% HP | +6% ATK)",
+            SkState.Frenzied => "Cuồng nộ (+15% HP | +9% ATK)",
+            SkState.Fierce => "Bạo phát (+20% HP | +12% ATK)",
+            SkState.Awakened => "Thức tỉnh (+25% HP | +15% ATK)",
             _ => ""
         };
 
+        public static void GetSpeciesBaseStats(DragonSpecies sp, out double baseHp, out double baseAtk)
+        {
+            bool dual = sp != null && sp.IsDualElement;
+            baseHp = dual ? 10500.0 : 10000.0;
+            baseAtk = dual ? 1050.0 : 1000.0;
+        }
+
+        public static double GetStatMultiplier(int level)
+        {
+            int lv = Mathf.Clamp(level, 1, MaxLevel);
+            double growth = 1.0 + (lv - 1) * 0.05;
+            return growth * GetBreakthroughMultiplier(lv);
+        }
+
+        /// <summary>Base MaxHP after growth and breakthrough, excluding SK buff.</summary>
+        public static int GetBaseMaxHp(DragonPlayerData d)
+        {
+            if (d == null) return 10000;
+            DragonSpecies sp = GetSpecies(d.speciesId);
+            GetSpeciesBaseStats(sp, out double baseHp, out _);
+            return Mathf.Max(1, (int)Math.Round(baseHp * GetStatMultiplier(d.level)));
+        }
+
+        /// <summary>Effective MaxHP after SK buff (returns BaseMaxHp when SK == 0 for display).</summary>
         public static int GetMaxHp(DragonPlayerData d)
         {
-            return Mathf.Max(1000, d.level * BaseHpPerLevel + d.bonusHp + d.breakthroughHp);
+            if (d == null) return 10000;
+            int baseHp = GetBaseMaxHp(d);
+            if (d.sk <= 0) return baseHp;
+            GetSkMultipliers(d.sk, out float hpMult, out _);
+            return Mathf.Max(1, Mathf.RoundToInt(baseHp * hpMult));
         }
 
+        /// <summary>Base ATK after growth and breakthrough, excluding SK buff.</summary>
         public static int GetBaseAtk(DragonPlayerData d)
         {
-            return Mathf.Max(100, d.level * BaseAtkPerLevel + d.bonusAtk + d.breakthroughAtk);
+            if (d == null) return 1000;
+            DragonSpecies sp = GetSpecies(d.speciesId);
+            GetSpeciesBaseStats(sp, out _, out double baseAtk);
+            return Mathf.Max(1, (int)Math.Round(baseAtk * GetStatMultiplier(d.level)));
         }
 
+        /// <summary>Effective ATK after SK buff (0 when SK == 0).</summary>
         public static int GetEffectiveAtk(DragonPlayerData d)
         {
-            float baseAtk = GetBaseAtk(d);
-            float mult = GetSkState(d.sk) switch
+            if (d == null || d.sk <= 0) return 0;
+            int baseAtk = GetBaseAtk(d);
+            GetSkMultipliers(d.sk, out _, out float atkMult);
+            return Mathf.Max(1, Mathf.RoundToInt(baseAtk * atkMult));
+        }
+
+        /// <summary>Power = ROUND(SQRT(MaxHP * ATK) * 10), excluding SK/Dan/Element/temp buffs.</summary>
+        public static long GetPowerScore(DragonPlayerData d)
+        {
+            if (d == null) return 0;
+            double maxHp = GetBaseMaxHp(d);
+            double atk = GetBaseAtk(d);
+            return (long)Math.Round(Math.Sqrt(maxHp * atk) * 10.0);
+        }
+
+        public static float GetBossNaturalRegenPct(int sk)
+        {
+            if (sk <= 0) return 0f;
+            if (sk <= 49) return 0.005f;
+            if (sk <= 100) return 0.01f;
+            if (sk <= 199) return 0.015f;
+            if (sk <= 299) return 0.02f;
+            if (sk <= 399) return 0.025f;
+            if (sk <= 499) return 0.03f;
+            return 0.04f;
+        }
+
+        public const double BossDamageExpMultiplier = 5.0;
+        public const double BossLastHitExpRatio = 0.25;
+
+        public static double GetBossExpDecay(int startLevel)
+        {
+            if (startLevel >= 60) return 0.00;
+            if (startLevel >= 55) return 0.05;
+            if (startLevel >= 50) return 0.10;
+            if (startLevel >= 40) return 0.20;
+            if (startLevel >= 30) return 0.40;
+            if (startLevel >= 20) return 0.60;
+            if (startLevel >= 10) return 0.80;
+            return 1.00;
+        }
+
+        public static double GetBossRankExpRatio(int rank1Based) => rank1Based switch
+        {
+            1 => 0.50,
+            2 => 0.35,
+            3 => 0.25,
+            4 => 0.15,
+            5 => 0.10,
+            _ => 0.00
+        };
+
+        private static readonly (int diamonds, int exp, int sk, int dan)[] GiftTable =
+        {
+            (1, 10, 5, 1),
+            (5, 55, 15, 3),
+            (10, 120, 25, 5),
+            (20, 260, 50, 10),
+            (50, 750, 100, 25),
+            (100, 1700, 200, 60),
+            (200, 4000, 400, 150),
+            (500, 11000, 500, 250),
+            (1000, 25000, 500, 400),
+            (2000, 50000, 500, 400),
+            (5000, 125000, 500, 400),
+            (10000, 250000, 500, 400),
+            (30000, 750000, 500, 400)
+        };
+
+        public static void GetGiftRewards(int diamonds, out int exp, out int sk, out int dan)
+        {
+            int d = Mathf.Max(1, diamonds);
+            if (d >= 1000)
             {
-                SkState.Exhausted => 0.5f,
-                SkState.Excited => 1.10f,
-                SkState.Frenzied => 1.25f,
-                SkState.Awakened => 1.40f,
-                _ => 1.0f
-            };
-            return Mathf.RoundToInt(baseAtk * mult);
-        }
-
-        public static int GetNextCap(int currentCap)
-        {
-            if (currentCap < 10) return currentCap + 5;
-            if (currentCap < 20) return currentCap + 2;
-            return currentCap + 1;
-        }
-
-        public static void GetBreakthroughBonus(int newCap, out int hpBonus, out int atkBonus)
-        {
-            if (newCap <= 10) { hpBonus = 1000; atkBonus = 100; }
-            else if (newCap <= 20) { hpBonus = 500; atkBonus = 50; }
-            else { hpBonus = 300; atkBonus = 30; }
+                exp = d * 25;
+                sk = 500;
+                dan = 400;
+                return;
+            }
+            for (int i = 0; i < GiftTable.Length; i++)
+            {
+                if (GiftTable[i].diamonds == d)
+                {
+                    exp = GiftTable[i].exp;
+                    sk = GiftTable[i].sk;
+                    dan = GiftTable[i].dan;
+                    return;
+                }
+            }
+            for (int i = 1; i < GiftTable.Length; i++)
+            {
+                if (d < GiftTable[i].diamonds)
+                {
+                    var lo = GiftTable[i - 1];
+                    var hi = GiftTable[i];
+                    float t = (float)(d - lo.diamonds) / (hi.diamonds - lo.diamonds);
+                    exp = Mathf.RoundToInt(Mathf.Lerp(lo.exp, hi.exp, t));
+                    sk = Mathf.Min(MaxSk, Mathf.RoundToInt(Mathf.Lerp(lo.sk, hi.sk, t)));
+                    dan = Mathf.Min(MaxDanStack, Mathf.RoundToInt(Mathf.Lerp(lo.dan, hi.dan, t)));
+                    return;
+                }
+            }
+            exp = d * 25;
+            sk = 500;
+            dan = 400;
         }
 
         public static int GetExpToNextLevel(int level)
         {
-            int lv = Mathf.Max(1, level);
-            int tier = (lv - 1) / 10;
-            double baseCurve = 100.0 * Math.Pow(1.5, (lv - 1) % 10);
-            double tierMult = Math.Pow(2.5, tier) * (1 + tier * 2.0);
-            return Mathf.Max(100, (int)Math.Round(baseCurve * tierMult));
+            int lv = Mathf.Clamp(level, 1, MaxLevel);
+            if (lv >= MaxLevel) return 0;
+            return ExpBase * lv * lv;
         }
 
-        /// <summary>Boss mode skill cooldown: Lv.1 = 5.0s, Lv.2 = 4.9s, Lv.3 = 4.8s... (min 1.5s).</summary>
+        public static long GetTotalExpForLevel(int level)
+        {
+            long lv = Mathf.Clamp(level, 1, MaxLevel);
+            return ExpBase * (lv - 1) * lv * (2 * lv - 1) / 6;
+        }
+
+        /// <summary>Boss mode skill cooldown: 10 - 0.1 * (Level - 1). Lv.1 = 10s, Lv.60 = 4.1s.</summary>
         public static float GetBossSkillCooldown(int level)
         {
-            return Mathf.Max(1.5f, 5.0f - Mathf.Max(0, level - 1) * 0.1f);
+            int lv = Mathf.Clamp(level, 1, MaxLevel);
+            return Mathf.Max(4.1f, 10.0f - (lv - 1) * 0.1f);
         }
 
-        public static bool ApplyExp(DragonPlayerData d, int gainedExp, out bool leveledUp, out bool hitCap)
+        public static bool ApplyExp(DragonPlayerData d, int gainedExp, out bool leveledUp)
+        {
+            return ApplyExp(d, gainedExp, out leveledUp, out _);
+        }
+
+        public static bool ApplyExp(DragonPlayerData d, int gainedExp, out bool leveledUp, out int highestBreakthroughLevel)
         {
             leveledUp = false;
-            hitCap = false;
-            if (gainedExp <= 0) return false;
-            d.exp += gainedExp;
-            d.totalExpEarned += gainedExp;
+            highestBreakthroughLevel = 0;
+            if (d == null || gainedExp <= 0) return false;
 
-            while (true)
+            d.totalExpEarned += gainedExp;
+            if (d.level >= MaxLevel)
+            {
+                d.level = MaxLevel;
+                d.exp = 0;
+                return false;
+            }
+
+            d.exp += gainedExp;
+            while (d.level < MaxLevel)
             {
                 int needed = GetExpToNextLevel(d.level);
-                if (d.exp < needed) break;
-                if (d.level >= d.unlockedCap)
-                {
-                    hitCap = true;
-                    break;
-                }
+                if (needed <= 0 || d.exp < needed) break;
                 d.exp -= needed;
                 d.level++;
                 leveledUp = true;
+                if (d.level is 10 or 20 or 30 or 40 or 50 or 60)
+                    highestBreakthroughLevel = d.level;
             }
+
+            if (d.level >= MaxLevel)
+            {
+                d.level = MaxLevel;
+                d.exp = 0;
+            }
+            d.unlockedCap = MaxLevel;
             return leveledUp;
         }
 
@@ -292,16 +475,21 @@ namespace TikTokLiveGame
             d.level = 1;
             d.exp = Mathf.Max(0, keptTotalExp);
             d.totalExpEarned = d.exp;
-            d.unlockedCap = 10;
+            d.unlockedCap = MaxLevel;
             d.breakthroughHp = 0;
             d.breakthroughAtk = 0;
 
-            while (d.level < d.unlockedCap)
+            while (d.level < MaxLevel)
             {
                 int needed = GetExpToNextLevel(d.level);
-                if (d.exp < needed) break;
+                if (needed <= 0 || d.exp < needed) break;
                 d.exp -= needed;
                 d.level++;
+            }
+            if (d.level >= MaxLevel)
+            {
+                d.level = MaxLevel;
+                d.exp = 0;
             }
         }
 

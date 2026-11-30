@@ -14,6 +14,7 @@ namespace TikTokLiveGame
     public static class DragonSpriteLibrary
     {
         private static readonly Dictionary<string, Sprite[]> FramesCache = new();
+        private static readonly Dictionary<DragonElement, Sprite> EmperorBadgeCache = new();
         private static readonly List<Texture2D> StreamingTexturesToRelease = new();
         private static bool? ultraHdMode;
         private static Sprite whiteSquareSprite;
@@ -167,6 +168,30 @@ namespace TikTokLiveGame
                    ?? Resources.Load<Texture2D>("Dragons/hoa_2_tier1");
         }
 
+        public static Sprite GetEmperorBadge(DragonElement element)
+        {
+            if (EmperorBadgeCache.TryGetValue(element, out Sprite cached)) return cached;
+
+            string key = element switch
+            {
+                DragonElement.Hoa => "emperor_hoa",
+                DragonElement.Am => "emperor_am",
+                DragonElement.Thuy => "emperor_thuy",
+                DragonElement.Loi => "emperor_loi",
+                DragonElement.Quang => "emperor_quang",
+                DragonElement.Dia => "emperor_dia",
+                _ => null
+            };
+            if (string.IsNullOrEmpty(key)) return null;
+
+            Texture2D tex = Resources.Load<Texture2D>($"UI/Badges/{key}");
+            if (tex == null) return null;
+
+            Sprite sp = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f), Mathf.Max(tex.width, tex.height));
+            EmperorBadgeCache[element] = sp;
+            return sp;
+        }
+
         public static Sprite[] GetDragonFrames(string speciesId = null, int tier = 1, DragonQualityTier quality = DragonQualityTier.Hd)
         {
             DragonQualityTier effectiveQ = quality;
@@ -283,6 +308,34 @@ namespace TikTokLiveGame
             FramesCache[key] = frames;
             if (!FramesCache.ContainsKey("default") && sheet.name == "dragon_sheet")
                 FramesCache["default"] = frames;
+            return frames;
+        }
+
+        public static Sprite[] GetBossActionFrames(string actionName)
+        {
+            if (string.IsNullOrEmpty(actionName)) return System.Array.Empty<Sprite>();
+            string key = $"boss_action_{actionName}";
+            if (FramesCache.TryGetValue(key, out Sprite[] cached)) return cached;
+
+            Texture2D sheet = Resources.Load<Texture2D>($"Dragons/{key}");
+            if (sheet == null) return System.Array.Empty<Sprite>();
+
+            const int cols = 8;
+            const int rows = 6;
+            const int frameCount = 48;
+            int fw = sheet.width / cols;
+            int fh = sheet.height / rows;
+            float ppu = fw >= 300 ? fw * (166f / 400f) : 100f;
+            Sprite[] frames = new Sprite[frameCount];
+            for (int i = 0; i < frameCount; i++)
+            {
+                int col = i % cols;
+                int rowFromTop = i / cols;
+                int rowFromBottom = (rows - 1) - rowFromTop;
+                Rect rect = new(col * fw, rowFromBottom * fh, fw, fh);
+                frames[i] = Sprite.Create(sheet, rect, new Vector2(0.5f, 0.25f), ppu);
+            }
+            FramesCache[key] = frames;
             return frames;
         }
 
