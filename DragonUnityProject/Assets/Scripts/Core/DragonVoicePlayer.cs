@@ -18,7 +18,7 @@ namespace TikTokLiveGame
         private const int MaxLowQueueSize = 5;
         private const float MaxWaitSeconds = 60f;
         private const int MaxCacheSize = 200;
-        private const float VoiceSpeed = 1.2f;
+        private const float VoiceSpeed = 1.4f;
 
         private readonly Queue<VoiceLine> priorityQueue = new();
         private readonly Queue<VoiceLine> normalQueue = new();

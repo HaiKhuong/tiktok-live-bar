@@ -1558,7 +1558,7 @@ namespace TikTokLiveGame
 
             float padX = 2.5f;
             float padY = 2.0f;
-            float topCeilingY = worldBounds.yMax - worldBounds.height * 0.10f;
+            float topCeilingY = worldBounds.yMax - worldBounds.height * 0.15f;
             float minX = worldBounds.width > padX * 2f ? worldBounds.xMin + padX : -10f;
             float maxX = worldBounds.width > padX * 2f ? worldBounds.xMax - padX : 10f;
             float minY = worldBounds.height > padY * 2f ? worldBounds.yMin + padY : -6f;
@@ -1755,7 +1755,7 @@ namespace TikTokLiveGame
                     }
                 }
 
-                // Normal mode: soft separation steering + enforce top 10% exclusion zone
+                // Normal mode: soft separation steering + enforce top 15% exclusion zone
                 if (!isWorldBoss && !bossLookTarget.HasValue && Time.time >= freezeMoveUntil && worldBounds.width > 1f)
                 {
                     const float minSep = 3.2f;
@@ -1776,7 +1776,7 @@ namespace TikTokLiveGame
                     if (push.sqrMagnitude > 0.0001f)
                         HomePosition += new Vector3(push.x, push.y, 0f) * (Time.deltaTime * 1.6f);
 
-                    float topCeilingY = worldBounds.yMax - worldBounds.height * 0.10f;
+                    float topCeilingY = worldBounds.yMax - worldBounds.height * 0.15f;
                     HomePosition = new Vector3(
                         Mathf.Clamp(HomePosition.x, worldBounds.xMin + 2.0f, worldBounds.xMax - 2.0f),
                         Mathf.Clamp(HomePosition.y, worldBounds.yMin + 1.5f, topCeilingY),

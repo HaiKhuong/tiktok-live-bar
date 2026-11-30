@@ -56,15 +56,15 @@ namespace TikTokLiveGame
         private const float ExpRainIntervalSeconds = 5f;
         private const float ExpRainBasePct = 0.001f;
         private const float PostBossDoubleExpDuration = 300f;
-        private const float MeteorShowerIntervalSeconds = 300f; // 5 minutes
-        private const float MeteorShowerDurationSeconds = 60f;
+        private const float MeteorShowerDurationSeconds = 300f; // 5 minutes
         private const float MeteorSkTickSeconds = 3f;
         private float lastArenaPkAt = -999f;
         private float nextExpRainAt = 5f;
         private float expRainDoubleUntil = -999f;
         private float nextExpRainDropSpawnAt;
-        private float nextMeteorShowerAt = MeteorShowerIntervalSeconds;
+        private float nextMeteorShowerAt = float.MaxValue;
         private float meteorShowerUntil = -999f;
+        private bool meteorShowerAnnounced;
         private float nextMeteorSkTickAt;
         private float nextMeteorSpawnAt;
         private readonly Queue<float> recentPkTimestamps = new();
@@ -258,7 +258,8 @@ namespace TikTokLiveGame
             if (Time.unscaledTime >= nextExpRainAt)
             {
                 nextExpRainAt = Time.unscaledTime + ExpRainIntervalSeconds;
-                if (!isBossRunning && players.Count > 0)
+                bool isDoubleExpActive = Time.unscaledTime < expRainDoubleUntil && Time.unscaledTime < nextBossAt;
+                if (!isBossRunning && players.Count > 0 && isDoubleExpActive)
                     TickExpRain();
             }
 
@@ -434,14 +435,14 @@ namespace TikTokLiveGame
             }
 
             bool isDouble = Time.unscaledTime < expRainDoubleUntil && Time.unscaledTime < nextBossAt;
-            float spawnInterval = isDouble ? 0.06f : 0.14f;
-            int maxDrops = isDouble ? 42 : 20;
+            float spawnInterval = 0.06f;
+            int maxDrops = 42;
 
             float halfH = cam.orthographicSize;
             float halfW = halfH * cam.aspect;
             Vector3 camPos = cam.transform.position;
 
-            if (Time.unscaledTime >= nextExpRainDropSpawnAt && expRainDrops.Count < maxDrops)
+            if (isDouble && Time.unscaledTime >= nextExpRainDropSpawnAt && expRainDrops.Count < maxDrops)
             {
                 nextExpRainDropSpawnAt = Time.unscaledTime + spawnInterval;
                 GameObject dropObj = new("ExpRainDrop");
@@ -455,24 +456,36 @@ namespace TikTokLiveGame
                 SpriteRenderer sr = dropObj.AddComponent<SpriteRenderer>();
                 sr.sprite = DragonSpriteLibrary.GetBubbleSprite();
                 sr.color = isDouble
-                    ? new Color(0.45f, 1f, 0.55f, 0.95f)
-                    : new Color(0.28f, 0.95f, 0.46f, 0.85f);
+                    ? new Color(0.70f, 1f, 0.72f, 1f)
+                    : new Color(0.50f, 1f, 0.62f, 0.96f);
                 sr.sortingOrder = 14;
 
                 GameObject glowObj = new("Glow");
                 glowObj.transform.SetParent(dropObj.transform, false);
-                glowObj.transform.localScale = Vector3.one * 2.4f;
+                glowObj.transform.localScale = Vector3.one * 3.1f;
                 SpriteRenderer glowSr = glowObj.AddComponent<SpriteRenderer>();
                 glowSr.sprite = DragonSpriteLibrary.GetSoftGlow();
                 glowSr.color = isDouble
-                    ? new Color(0.35f, 1f, 0.52f, 0.52f)
-                    : new Color(0.22f, 0.96f, 0.45f, 0.36f);
+                    ? new Color(0.45f, 1f, 0.60f, 0.78f)
+                    : new Color(0.30f, 1f, 0.52f, 0.62f);
                 glowSr.sortingOrder = 13;
+
+                GameObject trailObj = new("Trail");
+                trailObj.transform.SetParent(dropObj.transform, false);
+                trailObj.transform.localPosition = new Vector3(0f, 1.55f, 0.01f);
+                trailObj.transform.localScale = new Vector3(0.48f, 3.2f, 1f);
+                SpriteRenderer trailSr = trailObj.AddComponent<SpriteRenderer>();
+                trailSr.sprite = DragonSpriteLibrary.GetSoftGlow();
+                trailSr.color = isDouble
+                    ? new Color(0.55f, 1f, 0.68f, 0.52f)
+                    : new Color(0.38f, 1f, 0.58f, 0.40f);
+                trailSr.sortingOrder = 13;
+
                 expRainDrops.Add(new ExpRainDrop
                 {
                     Go = dropObj,
                     Sr = sr,
-                    Speed = UnityEngine.Random.Range(3.2f, 5.4f),
+                    Speed = UnityEngine.Random.Range(7.5f, 11.5f),
                     MinY = camPos.y + UnityEngine.Random.Range(-halfH * 0.85f, halfH * 0.2f),
                     IsDouble = isDouble,
                 });
@@ -565,15 +578,13 @@ namespace TikTokLiveGame
             }
 
             float now = Time.unscaledTime;
-            bool isActive = now < meteorShowerUntil;
+            bool isActive = now >= nextMeteorShowerAt && now < meteorShowerUntil && now < nextBossAt;
 
-            if (!isActive && now >= nextMeteorShowerAt)
+            if (isActive && !meteorShowerAnnounced)
             {
-                meteorShowerUntil = now + MeteorShowerDurationSeconds;
-                nextMeteorShowerAt = now + MeteorShowerIntervalSeconds;
+                meteorShowerAnnounced = true;
                 nextMeteorSkTickAt = now + MeteorSkTickSeconds;
-                isActive = true;
-                FeedMessage?.Invoke("🌠 MƯA SAO BĂNG xuất hiện! Hồi +1 SK mỗi 3 giây (tối đa 100 SK)!", new Color(0.75f, 0.95f, 1f));
+                FeedMessage?.Invoke("🌠 MƯA SAO BĂNG xuất hiện! Hồi +1 SK mỗi 3 giây (tối đa 100 SK) trong 5 phút!", new Color(0.75f, 0.95f, 1f));
             }
 
             if (isActive && now >= nextMeteorSkTickAt)
@@ -668,7 +679,8 @@ namespace TikTokLiveGame
         private void TickExpRain()
         {
             bool isDouble = Time.unscaledTime < expRainDoubleUntil && Time.unscaledTime < nextBossAt;
-            int mult = isDouble ? 2 : 1;
+            if (!isDouble) return;
+            int mult = 2;
             bool anyChanged = false;
 
             foreach (DragonPlayerData d in players.Values.ToList())
@@ -1102,7 +1114,8 @@ namespace TikTokLiveGame
             lastArenaPkAt = -999f;
             expRainDoubleUntil = -999f;
             meteorShowerUntil = -999f;
-            nextMeteorShowerAt = Time.unscaledTime + MeteorShowerIntervalSeconds;
+            nextMeteorShowerAt = float.MaxValue;
+            meteorShowerAnnounced = false;
             ClearExpRainDrops();
             ClearMeteorDrops();
             pendingGiftVoices.Clear();
@@ -2833,13 +2846,15 @@ namespace TikTokLiveGame
             ClearSpotlight();
             cameraController?.SetBossLock(false);
             ActiveBossState = null;
+            float now = Time.unscaledTime;
             nextBossAt = GetNextQuarterHourUnscaledTime();
-            if (bossDefeated)
-            {
-                expRainDoubleUntil = Mathf.Min(Time.unscaledTime + PostBossDoubleExpDuration, nextBossAt);
-                nextExpRainAt = Time.unscaledTime + ExpRainIntervalSeconds;
-                FeedMessage?.Invoke("🌧️ Chế độ Boss kết thúc! MƯA HẠT EXP x2 đã bật trong 5 phút (tối đa tới mốc Boss kế tiếp)!", new Color(1f, 0.88f, 0.25f));
-            }
+            expRainDoubleUntil = Mathf.Min(now + PostBossDoubleExpDuration, nextBossAt);
+            nextExpRainAt = now + ExpRainIntervalSeconds;
+            nextMeteorShowerAt = expRainDoubleUntil;
+            meteorShowerUntil = Mathf.Min(expRainDoubleUntil + MeteorShowerDurationSeconds, nextBossAt);
+            meteorShowerAnnounced = false;
+            if (now < expRainDoubleUntil)
+                FeedMessage?.Invoke("🌧️ Chế độ Boss kết thúc! MƯA HẠT EXP x2 đã bật trong 5 phút (sau đó tới Mưa Sao Băng Hồi SK)!", new Color(1f, 0.88f, 0.25f));
             DragonPersistence.SaveAll(players.Values);
             CheckTop5Overtake();
         }
