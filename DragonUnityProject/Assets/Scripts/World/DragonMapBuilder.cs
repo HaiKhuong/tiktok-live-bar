@@ -484,7 +484,7 @@ namespace TikTokLiveGame
 
             float padX = 2.5f;
             float padY = 1.4f;
-            float topCeilingY = WorldBounds.yMax - WorldBounds.height * 0.10f;
+            float topCeilingY = WorldBounds.yMax - WorldBounds.height * 0.20f;
             x = Mathf.Clamp(x, WorldBounds.xMin + padX, WorldBounds.xMax - padX);
             y = Mathf.Clamp(y, WorldBounds.yMin + padY, Mathf.Min(WorldBounds.yMax - padY, topCeilingY));
             return new Vector3(x, y, 0f);

@@ -57,6 +57,78 @@ namespace TikTokLiveGame
             }));
         }
 
+        /// <summary>Electric-blue and gold spark burst when the two PK blades clash.</summary>
+        public void PlayBladeClashBurst(Vector3 center, float intensity = 1f)
+        {
+            float s = Mathf.Max(0.4f, intensity);
+            Color electricBlue = new(0.22f, 0.74f, 1f, 0.95f);
+            Color goldSpark = new(1f, 0.84f, 0.28f, 0.95f);
+
+            Glow(center, electricBlue, 0.35f * s, 2.2f * s, 0.26f, OrderTop);
+            Shockwave(center, electricBlue, 0.25f * s, 3.2f * s, 0.32f, OrderTop);
+            if (s >= 1f)
+                Shockwave(center, goldSpark, 0.18f * s, 2.1f * s, 0.24f, OrderTop);
+
+            int sparkCount = Mathf.RoundToInt(10 * s);
+            Sparks(center, electricBlue, sparkCount, 5.2f * s, 0.38f, 0.11f * s);
+            Sparks(center, goldSpark, Mathf.Max(4, sparkCount / 2), 4.0f * s, 0.32f, 0.09f * s);
+        }
+
+        /// <summary>Spawns wispy ice-blue mist and tiny electric embers rising from both blade edges.</summary>
+        public void EmitBladeSmoke(Transform leftBlade, Transform rightBlade)
+        {
+            EmitSingleBladeSmoke(leftBlade, -1f);
+            EmitSingleBladeSmoke(rightBlade, 1f);
+        }
+
+        private void EmitSingleBladeSmoke(Transform blade, float sideSign)
+        {
+            if (blade == null) return;
+
+            // Sample along the glowing blue blade section (from guard to tip)
+            float t = Random.Range(0.05f, 0.88f);
+            Vector3 localEdge = new(
+                -sideSign * t * 0.34f + Random.Range(-0.03f, 0.03f),
+                -t * 0.34f + Random.Range(-0.03f, 0.03f),
+                0f);
+            Vector3 worldPos = blade.TransformPoint(localEdge);
+
+            bool frontWisp = Random.value < 0.35f;
+            Color mistCol = Random.value < 0.6f
+                ? new Color(0.28f, 0.78f, 1f, frontWisp ? 0.24f : 0.36f)
+                : new Color(0.75f, 0.93f, 1f, frontWisp ? 0.20f : 0.30f);
+
+            float startScale = Random.Range(0.15f, 0.24f);
+            float endScale = startScale * Random.Range(2.1f, 2.9f);
+            float life = Random.Range(0.55f, 0.85f);
+            int order = frontWisp ? 137 : 134;
+
+            SpriteRenderer sr = Spawn("BladeSmoke", DragonSpriteLibrary.GetSoftGlow(), worldPos, mistCol, startScale, order);
+            PkVfxFader f = AddFader(sr, life, Vector3.one * startScale, Vector3.one * endScale);
+            f.Velocity = new Vector3(
+                -sideSign * Random.Range(0.08f, 0.28f) + Random.Range(-0.12f, 0.12f),
+                Random.Range(0.55f, 1.05f),
+                0f);
+            f.Drag = 1.6f;
+            f.FadePower = 1.3f;
+
+            // Occasional tiny electric vapor spark rising with the smoke
+            if (Random.value < 0.3f)
+            {
+                Color sparkCol = Random.value < 0.5f
+                    ? new Color(0.45f, 0.9f, 1f, 0.9f)
+                    : new Color(1f, 0.95f, 0.75f, 0.85f);
+                float spSz = Random.Range(0.035f, 0.06f);
+                SpriteRenderer sp = Spawn("BladeVaporSpark", DragonSpriteLibrary.GetBubbleSprite(), worldPos, sparkCol, spSz, 137);
+                PkVfxFader sf = AddFader(sp, Random.Range(0.32f, 0.52f), Vector3.one * spSz, Vector3.one * (spSz * 0.15f));
+                sf.Velocity = new Vector3(
+                    Random.Range(-0.35f, 0.35f),
+                    Random.Range(0.95f, 1.65f),
+                    0f);
+                sf.Drag = 2.2f;
+            }
+        }
+
         /// <summary>Casts an element skill from attacker to target. Returns seconds until impact.</summary>
         public float CastElementSkill(DragonElement el, DragonActor atk, DragonActor tgt, bool heavy)
         {

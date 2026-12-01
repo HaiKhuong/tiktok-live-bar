@@ -11,10 +11,18 @@ namespace TikTokLiveGame
         Uhd = 2
     }
 
+    public enum BossTitleKind
+    {
+        None = 0,
+        ChienThan = 1,
+        DoLong = 2
+    }
+
     public static class DragonSpriteLibrary
     {
         private static readonly Dictionary<string, Sprite[]> FramesCache = new();
         private static readonly Dictionary<DragonElement, Sprite> EmperorBadgeCache = new();
+        private static readonly Dictionary<BossTitleKind, Sprite> BossTitleBadgeCache = new();
         private static readonly List<Texture2D> StreamingTexturesToRelease = new();
         private static bool? ultraHdMode;
         private static Sprite whiteSquareSprite;
@@ -22,6 +30,8 @@ namespace TikTokLiveGame
         private static Sprite ringSprite;
         private static Sprite bubbleSprite;
         private static Sprite clashIconSprite;
+        private static Sprite clashBladeLeftSprite;
+        private static Sprite clashBladeRightSprite;
         private static Sprite thoughtBubbleSprite;
         private static Sprite topRadiantSprite;
         private static Sprite flameSprite;
@@ -182,6 +192,7 @@ namespace TikTokLiveGame
                 DragonElement.Loi => "emperor_loi",
                 DragonElement.Quang => "emperor_quang",
                 DragonElement.Dia => "emperor_dia",
+                DragonElement.Phong => "emperor_phong",
                 _ => null
             };
             if (string.IsNullOrEmpty(key)) return null;
@@ -191,6 +202,27 @@ namespace TikTokLiveGame
 
             Sprite sp = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f), Mathf.Max(tex.width, tex.height));
             EmperorBadgeCache[element] = sp;
+            return sp;
+        }
+
+        public static Sprite GetBossTitleBadge(BossTitleKind kind)
+        {
+            if (kind == BossTitleKind.None) return null;
+            if (BossTitleBadgeCache.TryGetValue(kind, out Sprite cached)) return cached;
+
+            string key = kind switch
+            {
+                BossTitleKind.ChienThan => "boss_chien_than",
+                BossTitleKind.DoLong => "boss_do_long",
+                _ => null
+            };
+            if (string.IsNullOrEmpty(key)) return null;
+
+            Texture2D tex = Resources.Load<Texture2D>($"UI/Badges/{key}");
+            if (tex == null) return null;
+
+            Sprite sp = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f), Mathf.Max(tex.width, tex.height));
+            BossTitleBadgeCache[kind] = sp;
             return sp;
         }
 
@@ -490,6 +522,30 @@ namespace TikTokLiveGame
             tex.Apply(false, true);
             clashIconSprite = Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), size);
             return clashIconSprite;
+        }
+
+        public static Sprite GetClashBladeLeftSprite()
+        {
+            if (clashBladeLeftSprite != null) return clashBladeLeftSprite;
+            Texture2D tex = Resources.Load<Texture2D>("Banners/pk_clash_blade_left");
+            if (tex != null)
+            {
+                clashBladeLeftSprite = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f), tex.width);
+                return clashBladeLeftSprite;
+            }
+            return GetClashIconSprite();
+        }
+
+        public static Sprite GetClashBladeRightSprite()
+        {
+            if (clashBladeRightSprite != null) return clashBladeRightSprite;
+            Texture2D tex = Resources.Load<Texture2D>("Banners/pk_clash_blade_right");
+            if (tex != null)
+            {
+                clashBladeRightSprite = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f), tex.width);
+                return clashBladeRightSprite;
+            }
+            return GetClashIconSprite();
         }
 
         public static Sprite GetThoughtBubbleSprite()

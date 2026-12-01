@@ -41,9 +41,11 @@ namespace TikTokLiveGame
         private Texture2D focusedCardTex;
         private Texture2D guideBoardTex;
         private Texture2D bossFrameTex;
+        private Texture2D bossHonorBoardTex;
         private Texture2D gameLogoTex;
         private Texture2D bossBadgeBoardTex;
         private Texture2D x2ExpBadgeBoardTex;
+        private Texture2D bossSkBadgeBoardTex;
         private Texture2D bossMaskBodyTex;
         private Texture2D bossMaskCapTex;
         private Texture2D bossHpBodyTex;
@@ -229,15 +231,14 @@ namespace TikTokLiveGame
 
                 float[] rowCenters = { 0.4672f, 0.5732f, 0.6771f, 0.7788f, 0.8800f };
                 float rowH = boxH * 0.082f;
-                float textX = x + boxW * 0.245f;
-                float textW = boxW * 0.68f;
+                float textX = x + boxW * 0.262f;
+                float textW = boxW * 0.665f;
 
                 for (int i = 0; i < top.Count && i < 5; i++)
                 {
                     DragonPlayerData d = top[i];
                     DragonSpecies sp = DragonCatalog.GetSpecies(d.speciesId);
                     string el = DragonCatalog.FormatElements(sp);
-                    int atk = DragonCatalog.GetEffectiveAtk(d);
                     float rowY = y + boxH * rowCenters[i] - rowH * 0.5f;
 
                     GUI.color = i switch
@@ -248,7 +249,7 @@ namespace TikTokLiveGame
                         _ => Color.white
                     };
                     GUI.Label(new Rect(textX, rowY, textW, rowH),
-                        $"{DragonNameFilter.MaskBanned(d.nickname)} [{el}] Lv.{d.level} • {atk}", top5RowStyle);
+                        $"{DragonNameFilter.MaskBanned(d.nickname)} [{el}] Lv.{d.level}", top5RowStyle);
                 }
                 GUI.color = Color.white;
                 return;
@@ -270,7 +271,6 @@ namespace TikTokLiveGame
             {
                 DragonSpecies sp = DragonCatalog.GetSpecies(d.speciesId);
                 string el = DragonCatalog.FormatElements(sp);
-                int atk = DragonCatalog.GetEffectiveAtk(d);
                 GUI.color = idx switch
                 {
                     0 => new Color(1f, 0.86f, 0.25f),
@@ -279,7 +279,7 @@ namespace TikTokLiveGame
                     _ => Color.white
                 };
                 GUI.Label(new Rect(fx + 10f, fy + 28f + idx * fRowH, fallbackW - 20f, fRowH),
-                    $"#{idx + 1} {DragonNameFilter.MaskBanned(d.nickname)} [{el}] Lv.{d.level} • {atk}", smallStyle);
+                    $"#{idx + 1} {DragonNameFilter.MaskBanned(d.nickname)} [{el}] Lv.{d.level}", smallStyle);
                 idx++;
             }
             GUI.color = Color.white;
@@ -376,7 +376,58 @@ namespace TikTokLiveGame
 
         private void DrawBossCountdownBoard(float w, float h)
         {
-            if (bossBadgeBoardTex == null || dragonManager == null || dragonManager.IsBossModeActive || dragonManager.IsPkActive || controlsVisible) return;
+            if (dragonManager == null || dragonManager.IsPkActive || controlsVisible) return;
+
+            if (dragonManager.IsBossModeActive)
+            {
+                if (bossSkBadgeBoardTex == null) return;
+                bool dimmed = dragonManager.IsSpotlightOverlayActive;
+                Color prevCol = GUI.color;
+                if (dimmed)
+                    GUI.color = new Color(0.32f, 0.32f, 0.32f, 0.92f);
+
+                float skW = Mathf.Min(128f, w * 0.24f);
+                float skH = skW * (bossSkBadgeBoardTex.height / (float)bossSkBadgeBoardTex.width);
+                float sx = 8f;
+                float sy = guideBoardBottomY + 6f;
+                GUI.DrawTexture(new Rect(sx, sy, skW, skH), bossSkBadgeBoardTex, ScaleMode.ScaleToFit, true);
+
+                Rect skSlot = new(
+                    sx + skW * 0.11f,
+                    sy + skH * 0.575f,
+                    skW * 0.78f,
+                    skH * 0.155f
+                );
+
+                int skLv = dragonManager.BossSkRainLevel;
+                string skText;
+                Color skCol;
+                if (skLv > 0)
+                {
+                    skText = $"+{skLv}SK/3s";
+                    skCol = new Color(0.48f, 1f, 0.62f);
+                }
+                else
+                {
+                    int target = Mathf.Max(1, dragonManager.BossSkRainCoinTargetValue);
+                    int prog = Mathf.Clamp(dragonManager.BossSkRainCoinProgress, 0, target);
+                    skText = $"{prog}/{target}";
+                    skCol = Color.white;
+                }
+
+                GUIStyle skLabelStyle = new(labelStyle)
+                {
+                    fontSize = Mathf.Clamp(Mathf.RoundToInt(skW * 0.155f), 16, 22),
+                    alignment = TextAnchor.MiddleCenter,
+                    clipping = TextClipping.Overflow,
+                    normal = { textColor = skCol }
+                };
+                DrawBossShadowLabel(skSlot, skText, skLabelStyle);
+                GUI.color = prevCol;
+                return;
+            }
+
+            if (bossBadgeBoardTex == null) return;
 
             bool dimmedByOverlay = dragonManager.IsSpotlightOverlayActive;
             Color prevGuiColor = GUI.color;
@@ -497,45 +548,86 @@ namespace TikTokLiveGame
                     return;
                 }
 
-                float honorW = Mathf.Min(420f, w - 20f);
-                float hx = (w - honorW) * 0.5f;
-                float honorH = 82f;
-                float hy = h - honorH - 14f;
-                GUI.Box(new Rect(hx, hy, honorW, honorH), GUIContent.none, panelStyle);
-
-                GUIStyle headerStyle = new(labelStyle)
-                {
-                    fontSize = 13,
-                    alignment = TextAnchor.MiddleCenter,
-                    normal = { textColor = new Color(1f, 0.90f, 0.25f) }
-                };
-                GUI.Label(new Rect(hx + 8f, hy + 5f, honorW - 16f, 20f),
-                    $"★ VINH DANH DIỆT BOSS {boss.BossName.ToUpperInvariant()} ({secLeft}s) ★", headerStyle);
-
+                string line1 = $"★ VINH DANH DIỆT BOSS {boss.BossName.ToUpperInvariant()} ★";
+                string line2;
+                string line3;
+                Color line2Col;
                 if (boss.TwoDistinctHeroes)
                 {
                     bool showKiller = boss.ActiveHonorSlot == 2;
                     string roleTitle = showKiller ? "ĐỒ LONG — NGƯỜI KILL BOSS" : "CHIẾN THẦN — TOP 1 SÁT THƯƠNG";
                     string heroName = showKiller ? boss.KillerNickname : boss.Top1Nickname;
-                    string heroSummary = showKiller ? boss.KillerSummary : boss.Top1Summary;
-                    Color titleCol = showKiller ? new Color(0.45f, 0.95f, 1f) : new Color(1f, 0.86f, 0.25f);
-
-                    GUIStyle heroTitleStyle = new(labelStyle) { fontSize = 14, alignment = TextAnchor.MiddleCenter, normal = { textColor = titleCol } };
-                    GUIStyle heroSubStyle = new(smallStyle) { fontSize = 11, alignment = TextAnchor.MiddleCenter, normal = { textColor = new Color(0.55f, 1f, 0.78f) } };
-                    GUI.Label(new Rect(hx + 10f, hy + 28f, honorW - 20f, 24f),
-                        $"{roleTitle}: {heroName}", heroTitleStyle);
-                    GUI.Label(new Rect(hx + 10f, hy + 53f, honorW - 20f, 20f),
-                        heroSummary, heroSubStyle);
+                    line2 = $"{roleTitle}: {heroName}";
+                    line3 = showKiller ? boss.KillerSummary : boss.Top1Summary;
+                    line2Col = showKiller ? new Color(0.45f, 0.95f, 1f) : new Color(1f, 0.86f, 0.25f);
                 }
                 else
                 {
-                    GUIStyle doubleCrownStyle = new(labelStyle) { fontSize = 14, alignment = TextAnchor.MiddleCenter, normal = { textColor = Color.white } };
-                    GUIStyle rewardStyle = new(smallStyle) { fontSize = 11, alignment = TextAnchor.MiddleCenter, normal = { textColor = new Color(0.55f, 1f, 0.78f) } };
-                    GUI.Label(new Rect(hx + 10f, hy + 28f, honorW - 20f, 24f),
-                        $"CÚ ĐÚP TOP 1 ST & KILL BOSS: {boss.Top1Nickname}", doubleCrownStyle);
-                    GUI.Label(new Rect(hx + 10f, hy + 53f, honorW - 20f, 20f),
-                        boss.Top1Summary, rewardStyle);
+                    line2 = $"CÚ ĐÚP TOP 1 ST & KILL BOSS: {boss.Top1Nickname}";
+                    line3 = boss.Top1Summary;
+                    line2Col = Color.white;
                 }
+
+                if (bossHonorBoardTex != null)
+                {
+                    float honorW = Mathf.Min(432f, w - 12f);
+                    float honorH = honorW * (bossHonorBoardTex.height / (float)bossHonorBoardTex.width);
+                    float hx = (w - honorW) * 0.5f;
+                    float hy = h - honorH - 10f;
+                    GUI.DrawTexture(new Rect(hx, hy, honorW, honorH), bossHonorBoardTex, ScaleMode.StretchToFill, true);
+
+                    Rect slot1 = new(hx + honorW * 0.135f, hy + honorH * 0.242f, honorW * 0.730f, honorH * 0.152f);
+                    Rect slot2 = new(hx + honorW * 0.145f, hy + honorH * 0.452f, honorW * 0.710f, honorH * 0.140f);
+                    Rect slot3 = new(hx + honorW * 0.135f, hy + honorH * 0.612f, honorW * 0.730f, honorH * 0.138f);
+
+                    GUIStyle headerStyle = new(labelStyle)
+                    {
+                        fontSize = Mathf.Clamp(Mathf.RoundToInt(honorW * 0.028f), 10, 13),
+                        alignment = TextAnchor.MiddleCenter,
+                        clipping = TextClipping.Clip,
+                        wordWrap = false,
+                        normal = { textColor = new Color(1f, 0.92f, 0.45f) }
+                    };
+                    GUIStyle heroTitleStyle = new(labelStyle)
+                    {
+                        fontSize = Mathf.Clamp(Mathf.RoundToInt(honorW * 0.029f), 10, 14),
+                        alignment = TextAnchor.MiddleCenter,
+                        clipping = TextClipping.Clip,
+                        wordWrap = false,
+                        normal = { textColor = line2Col }
+                    };
+                    GUIStyle heroSubStyle = new(smallStyle)
+                    {
+                        fontSize = Mathf.Clamp(Mathf.RoundToInt(honorW * 0.024f), 9, 11),
+                        alignment = TextAnchor.MiddleCenter,
+                        clipping = TextClipping.Clip,
+                        wordWrap = false,
+                        normal = { textColor = new Color(0.55f, 1f, 0.78f) }
+                    };
+
+                    DrawBossShadowLabel(slot1, line1, headerStyle);
+                    DrawBossShadowLabel(slot2, line2, heroTitleStyle);
+                    DrawBossShadowLabel(slot3, line3, heroSubStyle);
+                    return;
+                }
+
+                float fallbackW = Mathf.Min(420f, w - 20f);
+                float fx0 = (w - fallbackW) * 0.5f;
+                float fallbackH = 82f;
+                float fy0 = h - fallbackH - 14f;
+                GUI.Box(new Rect(fx0, fy0, fallbackW, fallbackH), GUIContent.none, panelStyle);
+
+                GUIStyle fbHeader = new(labelStyle)
+                {
+                    fontSize = 13,
+                    alignment = TextAnchor.MiddleCenter,
+                    normal = { textColor = new Color(1f, 0.90f, 0.25f) }
+                };
+                GUIStyle fbTitle = new(labelStyle) { fontSize = 14, alignment = TextAnchor.MiddleCenter, normal = { textColor = line2Col } };
+                GUIStyle fbSub = new(smallStyle) { fontSize = 11, alignment = TextAnchor.MiddleCenter, normal = { textColor = new Color(0.55f, 1f, 0.78f) } };
+                GUI.Label(new Rect(fx0 + 8f, fy0 + 5f, fallbackW - 16f, 20f), line1, fbHeader);
+                GUI.Label(new Rect(fx0 + 10f, fy0 + 28f, fallbackW - 20f, 24f), line2, fbTitle);
+                GUI.Label(new Rect(fx0 + 10f, fy0 + 53f, fallbackW - 20f, 20f), line3, fbSub);
                 return;
             }
 
@@ -1254,9 +1346,11 @@ namespace TikTokLiveGame
             focusedCardTex = Resources.Load<Texture2D>("Banners/focused_dragon_card");
             guideBoardTex = Resources.Load<Texture2D>("Banners/guide_board");
             bossFrameTex = Resources.Load<Texture2D>("UI/BossFrame");
+            bossHonorBoardTex = Resources.Load<Texture2D>("Banners/boss_honor_board");
             gameLogoTex = Resources.Load<Texture2D>("UI/GameLogo");
             bossBadgeBoardTex = Resources.Load<Texture2D>("Banners/boss_badge_board");
             x2ExpBadgeBoardTex = Resources.Load<Texture2D>("Banners/x2exp_badge_board");
+            bossSkBadgeBoardTex = Resources.Load<Texture2D>("Banners/boss_sk_badge_board");
             BuildGlossyPillPair(
                 new Color(0.05f, 0.03f, 0.09f, 1f),
                 new Color(0.03f, 0.02f, 0.06f, 1f),
@@ -1294,7 +1388,7 @@ namespace TikTokLiveGame
             titleStyle = new GUIStyle(GUI.skin.label) { font = titleFont, richText = false, fontSize = 42, fontStyle = FontStyle.Normal, alignment = TextAnchor.UpperCenter, clipping = TextClipping.Overflow, normal = { textColor = Color.white } };
             labelStyle = new GUIStyle(GUI.skin.label) { font = infoFont, fontSize = 14, fontStyle = FontStyle.Normal, clipping = TextClipping.Overflow, normal = { textColor = Color.white } };
             smallStyle = new GUIStyle(GUI.skin.label) { font = infoFont, fontSize = 13, clipping = TextClipping.Overflow, normal = { textColor = new Color(0.85f, 0.9f, 1f) } };
-            top5RowStyle = new GUIStyle(GUI.skin.label) { font = infoFont, fontSize = 10, alignment = TextAnchor.MiddleLeft, clipping = TextClipping.Clip, wordWrap = false, normal = { textColor = Color.white } };
+            top5RowStyle = new GUIStyle(GUI.skin.label) { font = infoFont, fontSize = 12, alignment = TextAnchor.MiddleLeft, clipping = TextClipping.Clip, wordWrap = false, normal = { textColor = Color.white } };
             feedStyle = new GUIStyle(GUI.skin.label) { font = infoFont, fontSize = 12, alignment = TextAnchor.UpperRight, wordWrap = true, clipping = TextClipping.Overflow, normal = { textColor = Color.white } };
             controlSmallStyle = new GUIStyle(GUI.skin.label) { fontSize = 11, normal = { textColor = new Color(0.85f, 0.9f, 1f) } };
             buttonStyle = new GUIStyle(GUI.skin.button) { fontSize = 11, fontStyle = FontStyle.Bold, normal = { background = btnBg, textColor = Color.white } };
