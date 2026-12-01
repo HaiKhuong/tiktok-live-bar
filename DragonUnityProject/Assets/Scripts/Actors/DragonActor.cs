@@ -827,7 +827,7 @@ namespace TikTokLiveGame
                 42,
                 color,
                 order,
-                false,
+                true,
                 0.064f
             );
             popup.text = text;

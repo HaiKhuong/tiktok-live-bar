@@ -43,6 +43,7 @@ namespace TikTokLiveGame
         private Texture2D bossFrameTex;
         private Texture2D gameLogoTex;
         private Texture2D bossBadgeBoardTex;
+        private Texture2D x2ExpBadgeBoardTex;
         private Texture2D bossMaskBodyTex;
         private Texture2D bossMaskCapTex;
         private Texture2D bossHpBodyTex;
@@ -218,7 +219,7 @@ namespace TikTokLiveGame
 
             if (top5BoardTex != null)
             {
-                float boxW = Mathf.Min(236f, w * 0.45f);
+                float boxW = Mathf.Min(260f, w * 0.49f);
                 float boxH = boxW * (top5BoardTex.height / (float)top5BoardTex.width);
                 float x = w - boxW - 8f;
                 const float y = 86f;
@@ -226,7 +227,7 @@ namespace TikTokLiveGame
 
                 GUI.DrawTexture(new Rect(x, y, boxW, boxH), top5BoardTex, ScaleMode.ScaleToFit, true);
 
-                float[] rowCenters = { 0.4384f, 0.5643f, 0.6838f, 0.8045f, 0.9299f };
+                float[] rowCenters = { 0.4672f, 0.5732f, 0.6771f, 0.7788f, 0.8800f };
                 float rowH = boxH * 0.082f;
                 float textX = x + boxW * 0.245f;
                 float textW = boxW * 0.68f;
@@ -292,7 +293,7 @@ namespace TikTokLiveGame
             if (boardTex != null)
             {
                 bool hasCustomBossBoard = top5BossBoardTex != null;
-                float boxW = hasCustomBossBoard ? Mathf.Min(256f, w * 0.48f) : Mathf.Min(236f, w * 0.45f);
+                float boxW = hasCustomBossBoard ? Mathf.Min(256f, w * 0.48f) : Mathf.Min(260f, w * 0.49f);
                 float boxH = boxW * (boardTex.height / (float)boardTex.width);
                 float x = w - boxW - 8f;
                 const float y = 86f;
@@ -315,7 +316,7 @@ namespace TikTokLiveGame
 
                 float[] rowCenters = hasCustomBossBoard
                     ? new[] { 0.4245f, 0.5455f, 0.6664f, 0.7912f, 0.9183f }
-                    : new[] { 0.4384f, 0.5643f, 0.6838f, 0.8045f, 0.9299f };
+                    : new[] { 0.4672f, 0.5732f, 0.6771f, 0.7788f, 0.8800f };
                 float rowH = boxH * (hasCustomBossBoard ? 0.076f : 0.082f);
                 float textX = x + boxW * (hasCustomBossBoard ? 0.265f : 0.245f);
                 float textW = boxW * (hasCustomBossBoard ? 0.615f : 0.68f);
@@ -420,6 +421,53 @@ namespace TikTokLiveGame
                 normal = { textColor = textColor }
             };
             DrawBossShadowLabel(slotRect, countdownText, timerStyle);
+
+            if (x2ExpBadgeBoardTex != null)
+            {
+                float x2W = boardW;
+                float x2H = x2W * (x2ExpBadgeBoardTex.height / (float)x2ExpBadgeBoardTex.width);
+                float x2y = y + boardH + 4f;
+                GUI.DrawTexture(new Rect(x, x2y, x2W, x2H), x2ExpBadgeBoardTex, ScaleMode.ScaleToFit, true);
+
+                Rect x2Slot = new(
+                    x + x2W * 0.0889f,
+                    x2y + x2H * 0.5698f,
+                    x2W * 0.8222f,
+                    x2H * 0.2514f
+                );
+
+                bool coinX2Active = dragonManager.IsCoinX2ExpActive;
+                int activeMult = dragonManager.CurrentExpRainMultiplier;
+                string x2Text;
+                Color x2TextCol;
+
+                if (coinX2Active)
+                {
+                    int secLeft = Mathf.CeilToInt(dragonManager.CoinX2ExpSecondsLeft);
+                    int m = secLeft / 60;
+                    int s = secLeft % 60;
+                    string tag = activeMult >= 3 ? "X3" : "X2";
+                    x2Text = $"{tag} {m:00}:{s:00}";
+                    x2TextCol = activeMult >= 3 ? new Color(1f, 0.88f, 0.28f) : Color.white;
+                }
+                else
+                {
+                    int target = Mathf.Max(1, dragonManager.X2ExpCoinTargetValue);
+                    int prog = Mathf.Clamp(dragonManager.X2ExpCoinProgress, 0, target);
+                    x2Text = $"{prog}/{target}";
+                    x2TextCol = Color.white;
+                }
+
+                GUIStyle x2LabelStyle = new(labelStyle)
+                {
+                    fontSize = Mathf.Clamp(Mathf.RoundToInt(boardW * 0.175f), 19, 26),
+                    alignment = TextAnchor.MiddleCenter,
+                    clipping = TextClipping.Overflow,
+                    normal = { textColor = x2TextCol }
+                };
+                DrawBossShadowLabel(x2Slot, x2Text, x2LabelStyle);
+            }
+
             GUI.color = prevGuiColor;
         }
 
@@ -658,7 +706,7 @@ namespace TikTokLiveGame
 
                     float circleCx = cx + fcW * 0.168f;
                     float circleCy = cy + fcH * 0.268f;
-                    float drawW = fcW * 0.175f;
+                    float drawW = fcW * 0.2625f;
                     float drawH = drawW * (tr.height / Mathf.Max(1f, tr.width));
                     Rect avatarRect = new(circleCx - drawW * 0.5f, circleCy - drawH * 0.5f, drawW, drawH);
 
@@ -818,14 +866,14 @@ namespace TikTokLiveGame
             bool inBossCombat = dragonManager != null && dragonManager.ActiveBossState != null && !dragonManager.ActiveBossState.IsVictoryPhase;
             string giftGuideLine = inBossCombat
                 ? "Quà = Long Tức Đan (+%ST Boss & +SK)"
-                : "1đ: +5SK +15EXP | 100đ: +200SK +1500EXP";
+                : "1đ: +5SK +10EXP | 100đ: +200SK +1700EXP";
             string[] lines =
             {
                 "nhanrong : Nhận rồng miễn phí",
                 "doirong : Đổi rồng (3 lượt/ngày)",
                 "timrong : Tìm rồng của bạn",
                 "pk : Tỷ thí ngẫu nhiên (Khắc x1.25)",
-                "1đ: +1SK +2EXP | 100đ: +10SK +50EXP",
+                $"{DragonCatalog.LikeRequired} tim: +{DragonCatalog.LikeSkReward}SK +{DragonCatalog.LikeExpReward}EXP (15 giây / lần)",
                 giftGuideLine
             };
             Texture2D heartTex = DragonSpriteLibrary.GetHeartIconTexture();
@@ -857,7 +905,7 @@ namespace TikTokLiveGame
                 float rowH = boxH * (hasSixNativeBars ? 0.088f : 0.102f);
                 float textX = x + boxW * 0.072f;
                 float textW = boxW * 0.865f;
-                GUIStyle guideRowStyle = new(smallStyle) { fontSize = 12, alignment = TextAnchor.MiddleLeft, clipping = TextClipping.Overflow, wordWrap = false };
+                GUIStyle guideRowStyle = new(smallStyle) { font = null, fontSize = 12, fontStyle = FontStyle.Bold, alignment = TextAnchor.MiddleLeft, clipping = TextClipping.Overflow, wordWrap = false };
                 guideRowStyle.normal.textColor = Color.white;
 
                 for (int i = 0; i < lines.Length; i++)
@@ -870,11 +918,11 @@ namespace TikTokLiveGame
                         float iconY = y + boxH * rowCenters[i] - iconSz * 0.5f;
                         GUI.DrawTexture(new Rect(textX, iconY, iconSz, iconSz), rowIcon, ScaleMode.ScaleToFit, true);
                         float shift = iconSz + 4f;
-                        DrawSpacedLabel(new Rect(textX + shift, rowY, textW - shift, rowH), lines[i], guideRowStyle, 2.4f);
+                        DrawSpacedLabel(new Rect(textX + shift, rowY, textW - shift, rowH), lines[i], guideRowStyle, 0f);
                     }
                     else
                     {
-                        DrawSpacedLabel(new Rect(textX, rowY, textW, rowH), lines[i], guideRowStyle, 2.4f);
+                        DrawSpacedLabel(new Rect(textX, rowY, textW, rowH), lines[i], guideRowStyle, 0f);
                     }
                 }
                 return;
@@ -890,7 +938,7 @@ namespace TikTokLiveGame
             GUI.color = new Color(1f, 0.85f, 0.25f);
             GUI.Label(new Rect(fx + 10f, fy + 6f, fallbackW - 20f, 20f), "HƯỚNG DẪN CHƠI", labelStyle);
             GUI.color = Color.white;
-            GUIStyle fallbackRowStyle = new(controlSmallStyle) { fontSize = 13 };
+            GUIStyle fallbackRowStyle = new(controlSmallStyle) { fontSize = 13, fontStyle = FontStyle.Bold };
 
             for (int i = 0; i < lines.Length; i++)
             {
@@ -900,11 +948,11 @@ namespace TikTokLiveGame
                 {
                     const float iconSz = 14f;
                     GUI.DrawTexture(new Rect(fx + 10f, ry + (fRowH - iconSz) * 0.5f, iconSz, iconSz), rowIcon, ScaleMode.ScaleToFit, true);
-                    DrawSpacedLabel(new Rect(fx + 28f, ry, fallbackW - 38f, fRowH), lines[i], fallbackRowStyle, 2.4f);
+                    DrawSpacedLabel(new Rect(fx + 28f, ry, fallbackW - 38f, fRowH), lines[i], fallbackRowStyle, 0f);
                 }
                 else
                 {
-                    DrawSpacedLabel(new Rect(fx + 10f, ry, fallbackW - 20f, fRowH), lines[i], fallbackRowStyle, 2.4f);
+                    DrawSpacedLabel(new Rect(fx + 10f, ry, fallbackW - 20f, fRowH), lines[i], fallbackRowStyle, 0f);
                 }
             }
         }
@@ -1208,6 +1256,7 @@ namespace TikTokLiveGame
             bossFrameTex = Resources.Load<Texture2D>("UI/BossFrame");
             gameLogoTex = Resources.Load<Texture2D>("UI/GameLogo");
             bossBadgeBoardTex = Resources.Load<Texture2D>("Banners/boss_badge_board");
+            x2ExpBadgeBoardTex = Resources.Load<Texture2D>("Banners/x2exp_badge_board");
             BuildGlossyPillPair(
                 new Color(0.05f, 0.03f, 0.09f, 1f),
                 new Color(0.03f, 0.02f, 0.06f, 1f),

@@ -14,6 +14,7 @@ namespace TikTokLiveGame
         private AudioClip pkClashClip;
         private AudioClip pkIconClip;
         private AudioClip levelUpClip;
+        private float lastLevelUpAt = -10f;
         private AudioClip vipGiftClip;
         private float lastVipGiftAt = -10f;
         private AudioClip[] pkPunchClips;
@@ -113,9 +114,12 @@ namespace TikTokLiveGame
             source.PlayOneShot(vipGiftClip, Mathf.Clamp01(volume));
         }
 
-        public void PlayLevelUp(float volume = 0.45f)
+        public void PlayLevelUp(float volume = 0.2f)
         {
             if (levelUpClip == null || source == null) return;
+            // Avoid stacking multiple level-up jingles in the same frame (e.g., EXP rain / Boss end).
+            if (Time.unscaledTime - lastLevelUpAt < 0.6f) return;
+            lastLevelUpAt = Time.unscaledTime;
             source.pitch = 1f;
             source.PlayOneShot(levelUpClip, Mathf.Clamp01(volume));
         }

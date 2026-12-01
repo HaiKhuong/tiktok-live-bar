@@ -56,8 +56,8 @@ Shader "Custom/RadialProgress"
                 float outerAlpha = smoothstep(0.98, 0.88, r);
                 if (outerAlpha <= 0.001) discard;
 
-                // Clockwise angle from 12 o'clock (0 at top -> 1 full circle)
-                float angle = atan2(p.x, p.y);
+                // Counter-clockwise angle from 12 o'clock (0 at top -> 1 full circle)
+                float angle = atan2(-p.x, p.y);
                 float normAngle = frac(angle / 6.28318530718);
 
                 float ringMask = smoothstep(0.30, 0.38, r) * smoothstep(0.90, 0.82, r);

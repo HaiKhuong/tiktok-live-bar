@@ -32,6 +32,8 @@ namespace TikTokLiveGame
         private static Sprite crescentSlashSprite;
         private static Texture2D heartIconTex;
         private static Sprite heartIconSprite;
+        private static Sprite healPlusSprite;
+        private static Sprite expUpArrowSprite;
         private static Texture2D commentIconTex;
         private static Texture2D giftIconTex;
         private static Font gameFont;
@@ -912,6 +914,142 @@ namespace TikTokLiveGame
             Texture2D tex = GetHeartIconTexture();
             heartIconSprite = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f), tex.width);
             return heartIconSprite;
+        }
+
+        /// <summary>Glossy emerald-green "+" healing icon sprite for SK recovery rain.</summary>
+        public static Sprite GetHealPlusSprite()
+        {
+            if (healPlusSprite != null) return healPlusSprite;
+            const int size = 64;
+            Texture2D tex = new(size, size, TextureFormat.RGBA32, false)
+            {
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear
+            };
+
+            const float halfArmLen = 0.72f;
+            const float halfThick = 0.25f;
+            const float rimPad = 0.09f;
+
+            static bool InPlus(float nx, float ny, float pad)
+            {
+                float ax = Mathf.Abs(nx);
+                float ay = Mathf.Abs(ny);
+                bool horiz = ax <= halfArmLen + pad && ay <= halfThick + pad;
+                bool vert = ay <= halfArmLen + pad && ax <= halfThick + pad;
+                return horiz || vert;
+            }
+
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    int inside = 0;
+                    int rimInside = 0;
+                    for (int sy = 0; sy < 2; sy++)
+                    {
+                        for (int sx = 0; sx < 2; sx++)
+                        {
+                            float px = (x + 0.25f + sx * 0.5f - size * 0.5f) / (size * 0.42f);
+                            float py = (y + 0.25f + sy * 0.5f - size * 0.5f) / (size * 0.42f);
+                            if (InPlus(px, py, 0f)) inside++;
+                            if (InPlus(px, py, rimPad)) rimInside++;
+                        }
+                    }
+
+                    if (inside == 0 && rimInside == 0)
+                    {
+                        tex.SetPixel(x, y, Color.clear);
+                        continue;
+                    }
+
+                    float nx = (x - size * 0.5f) / (size * 0.42f);
+                    float ny = (y - size * 0.5f) / (size * 0.42f);
+                    float fillCov = inside * 0.25f;
+                    float outerCov = rimInside * 0.25f;
+
+                    Color bodyTop = new(0.32f, 1f, 0.58f, 1f);
+                    Color bodyBot = new(0.08f, 0.72f, 0.36f, 1f);
+                    Color body = Color.Lerp(bodyBot, bodyTop, Mathf.Clamp01((ny + 1f) * 0.5f));
+                    float gloss = Mathf.Pow(Mathf.Clamp01(1f - Vector2.Distance(new Vector2(nx, ny), new Vector2(-0.12f, 0.35f)) / 0.55f), 2f) * 0.55f;
+                    body = Color.Lerp(body, Color.white, gloss);
+
+                    Color outline = new(0.88f, 1f, 0.92f, 1f);
+                    Color rgb = Color.Lerp(outline, body, fillCov);
+                    rgb.a = Mathf.Clamp01(Mathf.Max(fillCov, outerCov * 0.95f));
+                    tex.SetPixel(x, y, rgb);
+                }
+            }
+            tex.Apply(false, true);
+            healPlusSprite = Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), size);
+            return healPlusSprite;
+        }
+
+        /// <summary>Glossy green upward-pointing arrow sprite for EXP rain.</summary>
+        public static Sprite GetExpUpArrowSprite()
+        {
+            if (expUpArrowSprite != null) return expUpArrowSprite;
+            const int size = 64;
+            Texture2D tex = new(size, size, TextureFormat.RGBA32, false)
+            {
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Bilinear
+            };
+
+            static bool InUpArrow(float nx, float ny, float pad)
+            {
+                float ax = Mathf.Abs(nx);
+                // Arrow head: ny in [-0.05..0.82], triangular taper to tip at ny = 0.82
+                bool inHead = ny >= -0.05f - pad && ny <= 0.82f + pad &&
+                              ax <= Mathf.Max(0f, (0.82f + pad - ny) * 0.82f);
+                // Arrow shaft: ny in [-0.78..-0.02], half-width 0.24
+                bool inShaft = ny >= -0.78f - pad && ny <= -0.02f + pad && ax <= 0.24f + pad;
+                return inHead || inShaft;
+            }
+
+            for (int y = 0; y < size; y++)
+            {
+                for (int x = 0; x < size; x++)
+                {
+                    int inside = 0;
+                    int rimInside = 0;
+                    for (int sy = 0; sy < 2; sy++)
+                    {
+                        for (int sx = 0; sx < 2; sx++)
+                        {
+                            float px = (x + 0.25f + sx * 0.5f - size * 0.5f) / (size * 0.44f);
+                            float py = (y + 0.25f + sy * 0.5f - size * 0.5f) / (size * 0.44f);
+                            if (InUpArrow(px, py, 0f)) inside++;
+                            if (InUpArrow(px, py, 0.08f)) rimInside++;
+                        }
+                    }
+
+                    if (inside == 0 && rimInside == 0)
+                    {
+                        tex.SetPixel(x, y, Color.clear);
+                        continue;
+                    }
+
+                    float nx = (x - size * 0.5f) / (size * 0.44f);
+                    float ny = (y - size * 0.5f) / (size * 0.44f);
+                    float fillCov = inside * 0.25f;
+                    float outerCov = rimInside * 0.25f;
+
+                    Color bodyTop = new(0.38f, 1f, 0.45f, 1f);
+                    Color bodyBot = new(0.08f, 0.72f, 0.22f, 1f);
+                    Color body = Color.Lerp(bodyBot, bodyTop, Mathf.Clamp01((ny + 0.8f) * 0.62f));
+                    float gloss = Mathf.Pow(Mathf.Clamp01(1f - Vector2.Distance(new Vector2(nx, ny), new Vector2(-0.12f, 0.35f)) / 0.55f), 2f) * 0.52f;
+                    body = Color.Lerp(body, Color.white, gloss);
+
+                    Color outline = new(0.88f, 1f, 0.90f, 1f);
+                    Color rgb = Color.Lerp(outline, body, fillCov);
+                    rgb.a = Mathf.Clamp01(Mathf.Max(fillCov, outerCov * 0.95f));
+                    tex.SetPixel(x, y, rgb);
+                }
+            }
+            tex.Apply(false, true);
+            expUpArrowSprite = Sprite.Create(tex, new Rect(0, 0, size, size), new Vector2(0.5f, 0.5f), size);
+            return expUpArrowSprite;
         }
 
         /// <summary>Glossy sky-blue speech bubble icon with 3 white dots for chat command rows.</summary>

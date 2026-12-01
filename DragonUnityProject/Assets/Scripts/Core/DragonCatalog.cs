@@ -15,7 +15,7 @@ namespace TikTokLiveGame
         public const int PkSkCost = 10;
         public const int PkLoseExtraSkPenalty = 20;
         public const float PkCooldownSeconds = 1f;
-        public const int LikeRequired = 50;
+        public const int LikeRequired = 20;
         public const int LikeExpReward = 10;
         public const int LikeSkReward = 5;
         public const float LikeCooldownSeconds = 15f;
@@ -430,6 +430,12 @@ namespace TikTokLiveGame
             return Mathf.Max(4.1f, 10.0f - (lv - 1) * 0.1f);
         }
 
+        public static bool IsBreakthroughFocusLevel(int level)
+        {
+            if (level <= 0) return false;
+            return level <= 20 ? level % 5 == 0 : level % 2 == 0;
+        }
+
         public static bool ApplyExp(DragonPlayerData d, int gainedExp, out bool leveledUp)
         {
             return ApplyExp(d, gainedExp, out leveledUp, out _);
@@ -457,7 +463,7 @@ namespace TikTokLiveGame
                 d.exp -= needed;
                 d.level++;
                 leveledUp = true;
-                if (d.level is 10 or 20 or 30 or 40 or 50 or 60)
+                if (IsBreakthroughFocusLevel(d.level))
                     highestBreakthroughLevel = d.level;
             }
 
