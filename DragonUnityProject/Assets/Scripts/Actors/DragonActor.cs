@@ -23,6 +23,7 @@ namespace TikTokLiveGame
         private SpriteRenderer avatarRenderer;
         private SpriteRenderer emperorBadgeRenderer;
         private SpriteRenderer bossTitleRenderer;
+        private SpriteRenderer topBadgeRenderer;
         private DragonElement? activeEmperorElement;
         private BossTitleKind activeBossTitle;
         private float lastTopOfDragonY = 1.34f;
@@ -249,6 +250,14 @@ namespace TikTokLiveGame
             bossTitleRenderer.sortingOrder = 22;
             bossTitleObj.SetActive(false);
 
+            GameObject topBadgeObj = new("TopRankBadge");
+            topBadgeObj.transform.SetParent(transform, false);
+            topBadgeObj.transform.localPosition = new Vector3(0f, 2.46f, -0.02f);
+            topBadgeObj.transform.localScale = new Vector3(2.37f, 2.37f, 1f);
+            topBadgeRenderer = topBadgeObj.AddComponent<SpriteRenderer>();
+            topBadgeRenderer.sortingOrder = 22;
+            topBadgeObj.SetActive(false);
+
             nameLabel = CreateText("OwnerName", new Vector3(0f, 1.24f, 0f), 40, Color.white, 20, true, 0.056f);
             statsLabel = CreateText("Stats", new Vector3(0f, 0.88f, 0f), 40, Color.white, 20, true, 0.052f);
             floatingText = CreateText("FloatingText", new Vector3(0f, 1.88f, 0f), 40, Color.yellow, 30, true, 0.062f);
@@ -418,6 +427,13 @@ namespace TikTokLiveGame
                 c.a = a;
                 bossTitleRenderer.color = c;
             }
+            if (topBadgeRenderer != null)
+            {
+                topBadgeRenderer.enabled = !dimmed;
+                Color c = topBadgeRenderer.color;
+                c.a = a;
+                topBadgeRenderer.color = c;
+            }
             if (hungryBubbleObj != null)
                 hungryBubbleObj.SetActive(!dimmed && Data != null && DragonCatalog.GetSkState(Data.sk) == SkState.Exhausted);
             UpdateTopGlowVisual();
@@ -451,9 +467,16 @@ namespace TikTokLiveGame
         private void UpdateOverheadBadgesVisibility()
         {
             bool hidden = isWorldBoss || isBossCompact;
-            bool showBossTitle = !hidden && activeBossTitle != BossTitleKind.None && bossTitleRenderer != null && bossTitleRenderer.sprite != null;
-            bool showEmperor = !hidden && !showBossTitle && activeEmperorElement.HasValue && emperorBadgeRenderer != null && emperorBadgeRenderer.sprite != null;
+            // Priority: TOP (1/2/3) > Chiến Thần / Đồ Long > Đế Hệ
+            bool showTopBadge = !hidden && topRank is >= 1 and <= 3 && topBadgeRenderer != null && topBadgeRenderer.sprite != null;
+            bool showBossTitle = !hidden && !showTopBadge && activeBossTitle != BossTitleKind.None && bossTitleRenderer != null && bossTitleRenderer.sprite != null;
+            bool showEmperor = !hidden && !showTopBadge && !showBossTitle && activeEmperorElement.HasValue && emperorBadgeRenderer != null && emperorBadgeRenderer.sprite != null;
 
+            if (topBadgeRenderer != null)
+            {
+                topBadgeRenderer.transform.localPosition = new Vector3(0f, lastTopOfDragonY + 1.12f, -0.02f);
+                topBadgeRenderer.gameObject.SetActive(showTopBadge);
+            }
             if (bossTitleRenderer != null)
             {
                 bossTitleRenderer.transform.localPosition = new Vector3(0f, lastTopOfDragonY + 1.12f, -0.02f);
@@ -470,7 +493,14 @@ namespace TikTokLiveGame
         {
             if (topRank == rank) return;
             topRank = rank;
+            if (topBadgeRenderer != null)
+            {
+                topBadgeRenderer.sprite = rank is >= 1 and <= 3
+                    ? DragonSpriteLibrary.GetTopRankBadge(rank)
+                    : null;
+            }
             UpdateTopGlowVisual();
+            UpdateOverheadBadgesVisibility();
         }
 
         private void UpdateTopGlowVisual()
@@ -523,6 +553,7 @@ namespace TikTokLiveGame
                 if (auraRenderer != null) auraRenderer.sortingOrder = 0;
                 if (emperorBadgeRenderer != null) emperorBadgeRenderer.sortingOrder = 1;
                 if (bossTitleRenderer != null) bossTitleRenderer.sortingOrder = 1;
+                if (topBadgeRenderer != null) topBadgeRenderer.sortingOrder = 1;
                 if (nameLabel != null)
                 {
                     MeshRenderer mr = nameLabel.GetComponent<MeshRenderer>();
@@ -573,6 +604,7 @@ namespace TikTokLiveGame
             if (avatarRenderer != null) avatarRenderer.sortingOrder = 22 + boost;
             if (emperorBadgeRenderer != null) emperorBadgeRenderer.sortingOrder = 22 + boost;
             if (bossTitleRenderer != null) bossTitleRenderer.sortingOrder = 22 + boost;
+            if (topBadgeRenderer != null) topBadgeRenderer.sortingOrder = 22 + boost;
             if (hungryBubbleSprites != null)
             {
                 for (int i = 0; i < hungryBubbleSprites.Length; i++)
@@ -617,6 +649,7 @@ namespace TikTokLiveGame
                 if (avatarRenderer != null) avatarRenderer.enabled = false;
                 if (emperorBadgeRenderer != null) emperorBadgeRenderer.gameObject.SetActive(false);
                 if (bossTitleRenderer != null) bossTitleRenderer.gameObject.SetActive(false);
+                if (topBadgeRenderer != null) topBadgeRenderer.gameObject.SetActive(false);
                 if (hungryBubbleObj != null) hungryBubbleObj.SetActive(false);
                 if (bossSkillCircleObj != null) bossSkillCircleObj.SetActive(false);
                 if (nameLabel != null) nameLabel.gameObject.SetActive(true);
@@ -872,6 +905,10 @@ namespace TikTokLiveGame
             if (bossTitleRenderer != null && bossTitleRenderer.gameObject.activeSelf)
             {
                 yPos = Mathf.Max(yPos, bossTitleRenderer.transform.localPosition.y + 0.38f);
+            }
+            if (topBadgeRenderer != null && topBadgeRenderer.gameObject.activeSelf)
+            {
+                yPos = Mathf.Max(yPos, topBadgeRenderer.transform.localPosition.y + 0.38f);
             }
             return yPos;
         }

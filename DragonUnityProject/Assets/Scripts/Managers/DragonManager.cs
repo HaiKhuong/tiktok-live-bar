@@ -1816,15 +1816,16 @@ namespace TikTokLiveGame
                 FeedMessage?.Invoke($"{d.nickname} ĐỘT PHÁ thành công -> Lv.{d.level} ({realmName})!", new Color(1f, 0.8f, 0.2f));
             }
 
+            string systemGiftName = DragonCatalog.GetSystemGiftName(diamonds);
+
             if (diamonds >= 100)
             {
                 DragonSfxPlayer.Instance?.PlayVipGift(0.48f);
                 if (!didBreakthrough)
                 {
                     DragonSpecies vipSp = DragonCatalog.GetSpecies(d.speciesId);
-                    string giftLabel = string.IsNullOrWhiteSpace(ev.giftName) ? "quà VIP" : ev.giftName;
                     pendingLevelUpVoices.Remove(d.userId);
-                    QueueVipGiftVoice(d.userId, d.nickname, vipSp.Name, giftLabel, diamonds);
+                    QueueVipGiftVoice(d.userId, d.nickname, vipSp.Name, systemGiftName, diamonds);
                 }
             }
             else if (!didBreakthrough)
@@ -1836,14 +1837,13 @@ namespace TikTokLiveGame
                     nextNormalGiftVoiceAt = Time.unscaledTime + 18f;
                     d.LastLikeRewardAt = Time.unscaledTime;
                     DragonSpecies normalSp = DragonCatalog.GetSpecies(d.speciesId);
-                    string giftLabel = string.IsNullOrWhiteSpace(ev.giftName) ? "quà" : ev.giftName;
                     string spokenNormalOwner = DragonNameFilter.SpeakableName(d.nickname);
                     string[] normalLines =
                     {
-                        $"Cảm ơn {spokenNormalOwner} đã tặng {normalSp.Name} {giftLabel}, có thực mới vực được đạo!",
-                        $"{spokenNormalOwner} vừa tiếp tế {giftLabel} cho {normalSp.Name}, đỡ đói rồi nha!",
-                        $"Nhờ {giftLabel} của {spokenNormalOwner} mà {normalSp.Name} lại có sức bay tiếp!",
-                        $"{normalSp.Name} vừa nhận {giftLabel} từ {spokenNormalOwner}, ngon hết nước chấm!"
+                        $"Cảm ơn {spokenNormalOwner} đã tặng {normalSp.Name} {systemGiftName}, có thực mới vực được đạo!",
+                        $"{spokenNormalOwner} vừa tiếp tế {systemGiftName} cho {normalSp.Name}, đỡ đói rồi nha!",
+                        $"Nhờ {systemGiftName} của {spokenNormalOwner} mà {normalSp.Name} lại có sức bay tiếp!",
+                        $"{normalSp.Name} vừa nhận {systemGiftName} từ {spokenNormalOwner}, ngon hết nước chấm!"
                     };
                     DragonVoicePlayer.Instance?.SayLow(PickNonRepeatingVoice("normal_gift", normalLines));
                 }
@@ -1884,7 +1884,7 @@ namespace TikTokLiveGame
             }
 
             if (diamonds >= 50)
-                BannerMessage?.Invoke($"{d.nickname} tặng {ev.giftName} (+{addedExp:N0} EXP | +{addedSk} SK | SK: {d.sk})");
+                BannerMessage?.Invoke($"{d.nickname} tặng {systemGiftName} (+{addedExp:N0} EXP | +{addedSk} SK | SK: {d.sk})");
 
             if (!IsEvolutionBusy)
                 FocusedDragonChanged?.Invoke(d);
@@ -4861,9 +4861,7 @@ namespace TikTokLiveGame
                         pendingGiftVoices.Remove(key);
                         pendingLevelUpVoices.Remove(key);
                         string spokenVipOwner = DragonNameFilter.SpeakableName(v.Nickname);
-                        bool isMeatName = !string.IsNullOrWhiteSpace(v.GiftName) &&
-                                          v.GiftName.ToLowerInvariant().Contains("thịt rồng");
-                        string giftMention = isMeatName ? "thịt rồng thượng hạng" : $"{v.GiftName} đổi thịt rồng thượng hạng";
+                        string giftMention = string.IsNullOrWhiteSpace(v.GiftName) ? "thịt rồng thượng hạng" : v.GiftName;
                         string[] vipLines =
                         {
                             $"Cảm ơn {spokenVipOwner} đã buff {giftMention}! {v.DragonName} thực lực tăng mạnh!",

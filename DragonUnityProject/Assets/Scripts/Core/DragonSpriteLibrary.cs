@@ -23,6 +23,7 @@ namespace TikTokLiveGame
         private static readonly Dictionary<string, Sprite[]> FramesCache = new();
         private static readonly Dictionary<DragonElement, Sprite> EmperorBadgeCache = new();
         private static readonly Dictionary<BossTitleKind, Sprite> BossTitleBadgeCache = new();
+        private static readonly Dictionary<int, Sprite> TopRankBadgeCache = new();
         private static readonly List<Texture2D> StreamingTexturesToRelease = new();
         private static bool? ultraHdMode;
         private static Sprite whiteSquareSprite;
@@ -223,6 +224,19 @@ namespace TikTokLiveGame
 
             Sprite sp = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f), Mathf.Max(tex.width, tex.height));
             BossTitleBadgeCache[kind] = sp;
+            return sp;
+        }
+
+        public static Sprite GetTopRankBadge(int rank)
+        {
+            if (rank < 1 || rank > 3) return null;
+            if (TopRankBadgeCache.TryGetValue(rank, out Sprite cached)) return cached;
+
+            Texture2D tex = Resources.Load<Texture2D>($"UI/Badges/top_{rank}");
+            if (tex == null) return null;
+
+            Sprite sp = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f), Mathf.Max(tex.width, tex.height));
+            TopRankBadgeCache[rank] = sp;
             return sp;
         }
 

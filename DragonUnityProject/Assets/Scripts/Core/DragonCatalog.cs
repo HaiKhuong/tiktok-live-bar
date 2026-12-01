@@ -410,6 +410,19 @@ namespace TikTokLiveGame
             dan = 400;
         }
 
+        public static string GetSystemGiftName(int diamonds)
+        {
+            int d = Mathf.Max(1, diamonds);
+            if (d >= 1000) return "thịt thần long";
+            if (d >= 500) return "thịt rồng cực phẩm";
+            if (d >= 100) return "thịt rồng thượng hạng";
+            if (d >= 50) return "thịt tinh hoa";
+            if (d >= 20) return "thịt cao cấp";
+            if (d >= 10) return "thịt ngon";
+            if (d >= 5) return "thịt tươi";
+            return "thịt";
+        }
+
         public static int GetExpToNextLevel(int level)
         {
             int lv = Mathf.Clamp(level, 1, MaxLevel);

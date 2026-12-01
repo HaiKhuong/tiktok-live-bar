@@ -229,7 +229,7 @@ namespace TikTokLiveGame
 
                 GUI.DrawTexture(new Rect(x, y, boxW, boxH), top5BoardTex, ScaleMode.ScaleToFit, true);
 
-                float[] rowCenters = { 0.4672f, 0.5732f, 0.6771f, 0.7788f, 0.8800f };
+                float[] rowCenters = { 0.4665f, 0.5770f, 0.6799f, 0.7816f, 0.8849f };
                 float rowH = boxH * 0.082f;
                 float textX = x + boxW * 0.262f;
                 float textW = boxW * 0.665f;
@@ -958,14 +958,14 @@ namespace TikTokLiveGame
             bool inBossCombat = dragonManager != null && dragonManager.ActiveBossState != null && !dragonManager.ActiveBossState.IsVictoryPhase;
             string giftGuideLine = inBossCombat
                 ? "Quà = Long Tức Đan (+%ST Boss & +SK)"
-                : "1đ: +5SK +10EXP | 100đ: +200SK +1700EXP";
+                : "1đ: +5SK +10EXP";
             string[] lines =
             {
                 "nhanrong : Nhận rồng miễn phí",
                 "doirong : Đổi rồng (3 lượt/ngày)",
                 "timrong : Tìm rồng của bạn",
-                "pk : Tỷ thí ngẫu nhiên (Khắc x1.25)",
-                $"{DragonCatalog.LikeRequired} tim: +{DragonCatalog.LikeSkReward}SK +{DragonCatalog.LikeExpReward}EXP (15 giây / lần)",
+                "pk : Tỷ thí ngẫu nhiên",
+                $"{DragonCatalog.LikeRequired} tim: +{DragonCatalog.LikeSkReward}SK +{DragonCatalog.LikeExpReward}EXP",
                 giftGuideLine
             };
             Texture2D heartTex = DragonSpriteLibrary.GetHeartIconTexture();
