@@ -75,9 +75,9 @@ namespace TikTokLiveGame
         private float nextMeteorSpawnAt;
         private float operatorSkRainRemainingSeconds;
 
-        private static int GetQuarterCycleMinute() => DateTime.Now.Minute % 15;
-        private bool IsExpRainScheduleActive() => !isBossRunning && GetQuarterCycleMinute() >= 5 && GetQuarterCycleMinute() < 10;
-        private bool IsSkRainScheduleActive() => !isBossRunning && GetQuarterCycleMinute() >= 10;
+        private static int GetHalfHourCycleMinute() => DateTime.Now.Minute % 30;
+        private bool IsExpRainScheduleActive() => !isBossRunning && GetHalfHourCycleMinute() >= 5 && GetHalfHourCycleMinute() < 10;
+        private bool IsSkRainScheduleActive() => !isBossRunning && GetHalfHourCycleMinute() >= 10 && GetHalfHourCycleMinute() < 15;
 
         public int X2ExpCoinProgress => x2ExpCoinProgress;
         public int X2ExpCoinTargetValue => X2ExpCoinTarget;
@@ -213,22 +213,22 @@ namespace TikTokLiveGame
         }
         public float SecondsUntilNextBoss => Mathf.Max(0f, nextBossAt - Time.unscaledTime);
 
-        private static float GetNextQuarterHourUnscaledTime()
+        private static float GetNextHalfHourUnscaledTime()
         {
             DateTime now = DateTime.Now;
-            int nextQuarterMinute = ((now.Minute / 15) + 1) * 15;
+            int nextHalfHourMinute = ((now.Minute / 30) + 1) * 30;
             DateTime target = new DateTime(now.Year, now.Month, now.Day, now.Hour, 0, 0, DateTimeKind.Local)
-                .AddMinutes(nextQuarterMinute);
+                .AddMinutes(nextHalfHourMinute);
             double secondsRemaining = Math.Max(1.0, (target - now).TotalSeconds);
             return Time.unscaledTime + (float)secondsRemaining;
         }
 
         private static float GetInitialBossStartTime()
         {
-            // First 5 minutes of every 15-minute cycle (0..4, 15..19, 30..34, 45..49) belong to BOSS.
-            if (DateTime.Now.Minute % 15 < 5)
+            // First 5 minutes of every 30-minute cycle (0..4, 30..34) belong to BOSS.
+            if (DateTime.Now.Minute % 30 < 5)
                 return Time.unscaledTime + 1.5f;
-            return GetNextQuarterHourUnscaledTime();
+            return GetNextHalfHourUnscaledTime();
         }
         public PkUiState ActivePkState { get; private set; }
         public BossUiState ActiveBossState { get; private set; }
@@ -350,12 +350,12 @@ namespace TikTokLiveGame
                 if (HasEligibleBossParticipants())
                 {
                     bossPreWarningAnnounced = false;
-                    nextBossAt = GetNextQuarterHourUnscaledTime();
+                    nextBossAt = GetNextHalfHourUnscaledTime();
                     EnqueueBossRaid();
                 }
                 else
                 {
-                    nextBossAt = Time.unscaledTime + (DateTime.Now.Minute % 15 < 5 ? 3f : 20f);
+                    nextBossAt = Time.unscaledTime + (DateTime.Now.Minute % 30 < 5 ? 3f : 20f);
                 }
             }
 
@@ -803,9 +803,44 @@ namespace TikTokLiveGame
             }
         }
 
+        private readonly HashSet<DragonActor> hiddenByZoneEditor = new();
+        private bool zoneEditorHidden;
+
+        public void SetZoneEditorHidden(bool hidden)
+        {
+            zoneEditorHidden = hidden;
+            if (hidden)
+            {
+                hiddenByZoneEditor.Clear();
+                foreach (DragonActor actor in actors.Values)
+                {
+                    if (actor != null && actor.gameObject.activeSelf)
+                    {
+                        hiddenByZoneEditor.Add(actor);
+                        actor.gameObject.SetActive(false);
+                    }
+                }
+                if (activeBossActor != null && activeBossActor.gameObject.activeSelf)
+                {
+                    hiddenByZoneEditor.Add(activeBossActor);
+                    activeBossActor.gameObject.SetActive(false);
+                }
+            }
+            else
+            {
+                foreach (DragonActor actor in hiddenByZoneEditor)
+                {
+                    if (actor != null)
+                        actor.gameObject.SetActive(true);
+                }
+                hiddenByZoneEditor.Clear();
+                ApplyVisibleDragonCap();
+            }
+        }
+
         public void ApplyVisibleDragonCap()
         {
-            if (isBossRunning || IsBossModeActive || isPkRunning || isEvolutionRunning) return;
+            if (zoneEditorHidden || isBossRunning || IsBossModeActive || isPkRunning || isEvolutionRunning) return;
             if (actors.Count <= MaxVisibleDragonsOnMap)
             {
                 foreach (DragonActor a in actors.Values)
@@ -1237,7 +1272,7 @@ namespace TikTokLiveGame
             }
 
             bossPreWarningAnnounced = false;
-            nextBossAt = GetNextQuarterHourUnscaledTime();
+            nextBossAt = GetNextHalfHourUnscaledTime();
             EnqueueBossRaid();
             FeedMessage?.Invoke("👹 [ADMIN] Kích hoạt SỰ KIỆN BOSS ngay lập tức!", new Color(1f, 0.45f, 0.25f));
             BannerMessage?.Invoke("👹 BOSS GIÁNG LÂM! CHUẨN BỊ CHIẾN ĐẤU!");
@@ -2401,7 +2436,7 @@ namespace TikTokLiveGame
             if (IsBossModeActive)
             {
                 AbortActiveArenaState();
-                nextBossAt = GetNextQuarterHourUnscaledTime();
+                nextBossAt = GetNextHalfHourUnscaledTime();
                 FeedMessage?.Invoke("Đã tắt Chế độ Boss, quay về bản đồ thường.", Color.cyan);
                 return;
             }
@@ -2425,7 +2460,7 @@ namespace TikTokLiveGame
             }
 
             bossPreWarningAnnounced = false;
-            nextBossAt = GetNextQuarterHourUnscaledTime();
+            nextBossAt = GetNextHalfHourUnscaledTime();
             arenaQueue.Enqueue(new ArenaTask { IsBossRaid = true });
             StartCoroutine(ProcessArenaQueue());
         }
@@ -3313,7 +3348,7 @@ namespace TikTokLiveGame
             ClearSpotlight();
             cameraController?.SetBossLock(false);
             ActiveBossState = null;
-            nextBossAt = GetNextQuarterHourUnscaledTime();
+            nextBossAt = GetNextHalfHourUnscaledTime();
             nextExpRainAt = Time.unscaledTime + ExpRainIntervalSeconds;
             DragonPersistence.SaveAll(players.Values);
             CheckTop5Overtake();
@@ -4945,12 +4980,26 @@ namespace TikTokLiveGame
             int slot = order.Count;
             order.Add(data.userId);
             Vector3 pos = mapBuilder != null ? mapBuilder.GetSlotPosition(slot) : Vector3.zero;
+            if (mapBuilder?.Terrain != null)
+            {
+                if (!mapBuilder.Terrain.IsWalkable(new Vector2(pos.x, pos.y)) &&
+                    mapBuilder.Terrain.GetRandomWalkablePosition(out Vector2 walkablePos))
+                {
+                    pos = new Vector3(walkablePos.x, walkablePos.y, 0f);
+                }
+                else
+                {
+                    Vector2 clamped = mapBuilder.Terrain.ClampAndPushOutOfBlocked(new Vector2(pos.x, pos.y));
+                    pos = new Vector3(clamped.x, clamped.y, 0f);
+                }
+            }
             Rect bounds = mapBuilder != null ? mapBuilder.WorldBounds : new Rect(-30f, -20f, 60f, 40f);
 
             GameObject go = new($"Dragon_{data.userId}");
             go.transform.SetParent(transform, false);
             DragonActor actor = go.AddComponent<DragonActor>();
             actor.Initialize(data, pos, bounds);
+            actor.SetMapTerrain(mapBuilder?.Terrain);
             actors[data.userId] = actor;
             return actor;
         }

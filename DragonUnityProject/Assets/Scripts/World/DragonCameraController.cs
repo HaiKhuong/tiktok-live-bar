@@ -23,6 +23,7 @@ namespace TikTokLiveGame
         private float shakeDuration = 0.01f;
         private float shakeAmplitude;
         private bool bossLocked;
+        private bool fullMapOverview;
         private Vector3 bossLockCenter;
         private float bossLockOrtho = 13.8f;
 
@@ -118,6 +119,16 @@ namespace TikTokLiveGame
             followOffset = Vector3.zero;
         }
 
+        public void SetFullMapOverview(bool enabled)
+        {
+            fullMapOverview = enabled;
+            if (enabled)
+            {
+                ClearFocus();
+                wideRestUntil = 0f;
+            }
+        }
+
         public void SetRoamTarget(Vector3 pos)
         {
             roamOrigin = pos;
@@ -133,6 +144,19 @@ namespace TikTokLiveGame
         private void LateUpdate()
         {
             if (cam == null) return;
+
+            if (fullMapOverview)
+            {
+                followTarget = null;
+                float fitH = worldBounds.height > 0.1f ? worldBounds.height * 0.5f : 14f;
+                float fitW = worldBounds.width > 0.1f ? (worldBounds.width * 0.5f) / Mathf.Max(0.2f, cam.aspect) : 25f;
+                float fullOrtho = Mathf.Max(fitH, fitW) * 1.04f;
+                Vector3 center = new(worldBounds.center.x, worldBounds.center.y, -10f);
+                cam.orthographicSize = Mathf.Lerp(cam.orthographicSize, fullOrtho, Time.unscaledDeltaTime * 8f);
+                basePos = Vector3.Lerp(basePos, center, Time.unscaledDeltaTime * 8f);
+                transform.position = basePos;
+                return;
+            }
 
             if (Time.unscaledTime < focusUntil)
             {

@@ -20,6 +20,8 @@ namespace TikTokLiveGame
             mapObj.transform.SetParent(root.transform, false);
             DragonMapBuilder mapBuilder = mapObj.AddComponent<DragonMapBuilder>();
             mapBuilder.Build();
+            DragonMapZoneEditor zoneEditor = mapObj.AddComponent<DragonMapZoneEditor>();
+            zoneEditor.Initialize(mapBuilder.Terrain);
 
             Camera mainCam = Camera.main;
             if (mainCam == null)
@@ -60,6 +62,7 @@ namespace TikTokLiveGame
             managerObj.transform.SetParent(root.transform, false);
             DragonManager dragonManager = managerObj.AddComponent<DragonManager>();
             dragonManager.Initialize(mapBuilder, camController);
+            zoneEditor.Initialize(mapBuilder.Terrain, camController, dragonManager);
 
             DragonGameController controller = root.AddComponent<DragonGameController>();
             controller.Initialize(client, dragonManager);

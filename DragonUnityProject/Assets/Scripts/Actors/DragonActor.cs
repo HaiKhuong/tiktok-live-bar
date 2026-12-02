@@ -52,6 +52,13 @@ namespace TikTokLiveGame
         private bool isBossCompact;
 
         private Rect worldBounds;
+        private DragonMapTerrain mapTerrain;
+        private SpriteRenderer shadowRenderer;
+        private readonly System.Collections.Generic.List<Vector2> pathWaypoints = new(32);
+        private int pathWaypointIdx;
+        private float stridePhase;
+        private float currentElevation;
+        private int lastDepthOrder = -1;
         private Vector3 roamTarget;
         private float roamPauseUntil;
         private float roamDeadline;
@@ -136,6 +143,15 @@ namespace TikTokLiveGame
             return VisualCenter + new Vector3(r.x * s * 0.14f, r.y * s * 0.12f, 0f);
         }
 
+        public void SetMapTerrain(DragonMapTerrain terrain)
+        {
+            mapTerrain = terrain;
+            pathWaypoints.Clear();
+            pathWaypointIdx = 0;
+            if (mapTerrain != null && !isWorldBoss)
+                currentElevation = mapTerrain.SampleElevation(HomePosition);
+        }
+
         public void Initialize(DragonPlayerData data, Vector3 homePos, Rect bounds)
         {
             Data = data;
@@ -151,6 +167,15 @@ namespace TikTokLiveGame
             GameObject root = new("Visual");
             root.transform.SetParent(transform, false);
             visualRoot = root.transform;
+
+            GameObject shadowObj = new("GroundShadow");
+            shadowObj.transform.SetParent(transform, false);
+            shadowObj.transform.localPosition = new Vector3(0f, -0.06f, 0.05f);
+            shadowObj.transform.localScale = new Vector3(1.18f, 0.38f, 1f);
+            shadowRenderer = shadowObj.AddComponent<SpriteRenderer>();
+            shadowRenderer.sprite = DragonSpriteLibrary.GetSoftGlow();
+            shadowRenderer.color = new Color(0f, 0f, 0f, 0.42f);
+            shadowRenderer.sortingOrder = 2;
 
             GameObject topRingObj = new("TopGlowRing");
             topRingObj.transform.SetParent(visualRoot, false);
@@ -549,6 +574,7 @@ namespace TikTokLiveGame
         {
             if (isDimmed)
             {
+                if (shadowRenderer != null) shadowRenderer.sortingOrder = 1;
                 if (dragonRenderer != null) dragonRenderer.sortingOrder = 1;
                 if (auraRenderer != null) auraRenderer.sortingOrder = 0;
                 if (emperorBadgeRenderer != null) emperorBadgeRenderer.sortingOrder = 1;
@@ -572,7 +598,12 @@ namespace TikTokLiveGame
                 return;
             }
 
-            int boost = isFocusedOrder ? 100 : 0;
+            int depthOrder = (!isFocusedOrder && !isWorldBoss && worldBounds.height > 0.1f)
+                ? Mathf.Clamp(Mathf.RoundToInt((worldBounds.yMax - HomePosition.y) * 4f), 0, 120)
+                : 0;
+            lastDepthOrder = depthOrder;
+            int boost = (isFocusedOrder ? 5000 : 0) + depthOrder * 30;
+            if (shadowRenderer != null) shadowRenderer.sortingOrder = 2 + boost;
             if (topGlowRing != null) topGlowRing.sortingOrder = 3 + boost;
             if (topGlowBack != null) topGlowBack.sortingOrder = 4 + boost;
             if (topPulseRings != null)
@@ -1722,11 +1753,19 @@ namespace TikTokLiveGame
 
             // Sample 8 candidates and pick the one farthest from other active dragons to avoid clumping
             Vector3 bestCandidate = new(Random.Range(minX, maxX), Random.Range(minY, maxY), 0f);
+            if (mapTerrain != null && mapTerrain.GetRandomWalkablePosition(out Vector2 initialWalkable))
+                bestCandidate = new Vector3(initialWalkable.x, initialWalkable.y, 0f);
+
             float bestMinSq = -1f;
             const int candidateCount = 8;
             for (int c = 0; c < candidateCount; c++)
             {
-                Vector3 cand = new(Random.Range(minX, maxX), Random.Range(minY, maxY), 0f);
+                Vector3 cand;
+                if (mapTerrain != null && mapTerrain.GetRandomWalkablePosition(out Vector2 wPos))
+                    cand = new Vector3(wPos.x, wPos.y, 0f);
+                else
+                    cand = new(Random.Range(minX, maxX), Random.Range(minY, maxY), 0f);
+
                 float minSq = float.MaxValue;
                 for (int i = 0; i < ActiveActors.Count; i++)
                 {
@@ -1745,8 +1784,19 @@ namespace TikTokLiveGame
             }
 
             roamTarget = bestCandidate;
-            roamSpeed = Random.Range(0.45f, 0.95f);
-            roamDeadline = Time.time + Random.Range(4.5f, 8.5f);
+            roamSpeed = Random.Range(0.55f, 1.05f);
+            roamDeadline = Time.time + Random.Range(5.0f, 9.5f);
+
+            if (mapTerrain != null)
+            {
+                mapTerrain.FindPath(HomePosition, roamTarget, pathWaypoints);
+                pathWaypointIdx = 0;
+            }
+            else
+            {
+                pathWaypoints.Clear();
+                pathWaypointIdx = 0;
+            }
         }
 
         public void PlayBossAction(string actionName, float durationSeconds)
@@ -1870,6 +1920,10 @@ namespace TikTokLiveGame
                 }
             }
 
+            bool isWalking = false;
+            float strideBounce = 0f;
+            float walkTiltDeg = 0f;
+
             if (Time.time < lungeUntil)
             {
                 float t = Mathf.PingPong((lungeUntil - Time.time) * 3.5f, 1f);
@@ -1890,9 +1944,19 @@ namespace TikTokLiveGame
                 if (Time.time >= freezeMoveUntil && Time.time >= roamPauseUntil)
                 {
                     Vector2 currentXY = new(HomePosition.x, HomePosition.y);
-                    Vector2 targetXY = new(roamTarget.x, roamTarget.y);
+                    Vector2 targetXY = (mapTerrain != null && !bossLookTarget.HasValue && pathWaypointIdx < pathWaypoints.Count)
+                        ? pathWaypoints[pathWaypointIdx]
+                        : new Vector2(roamTarget.x, roamTarget.y);
                     Vector2 delta = targetXY - currentXY;
                     float dist = delta.magnitude;
+
+                    if (dist < 0.35f && mapTerrain != null && !bossLookTarget.HasValue && pathWaypointIdx + 1 < pathWaypoints.Count)
+                    {
+                        pathWaypointIdx++;
+                        targetXY = pathWaypoints[pathWaypointIdx];
+                        delta = targetXY - currentXY;
+                        dist = delta.magnitude;
+                    }
 
                     if (dist < 0.35f || (!bossLookTarget.HasValue && Time.time >= roamDeadline))
                     {
@@ -1904,14 +1968,35 @@ namespace TikTokLiveGame
                         float speedScale = Data != null && DragonCatalog.GetSkState(Data.sk) == SkState.Exhausted ? 0.45f : 1f;
                         Vector2 step = delta.normalized * (roamSpeed * speedScale * Time.deltaTime);
                         if (step.magnitude > dist) step = delta;
-                        HomePosition += new Vector3(step.x, step.y, 0f);
 
-                        if (!bossLookTarget.HasValue && Mathf.Abs(step.x) > 0.001f)
-                            dragonRenderer.flipX = step.x > 0f;
+                        Vector2 nextXY = currentXY + step;
+                        if (mapTerrain != null && !bossLookTarget.HasValue && !mapTerrain.IsWalkable(nextXY))
+                        {
+                            // Try wall-slide along X or Y before re-picking
+                            Vector2 slideX = new(currentXY.x + step.x, currentXY.y);
+                            Vector2 slideY = new(currentXY.x, currentXY.y + step.y);
+                            if (Mathf.Abs(step.x) > 0.001f && mapTerrain.IsWalkable(slideX))
+                                nextXY = slideX;
+                            else if (Mathf.Abs(step.y) > 0.001f && mapTerrain.IsWalkable(slideY))
+                                nextXY = slideY;
+                            else
+                            {
+                                nextXY = currentXY;
+                                PickNextRoamTarget();
+                            }
+                        }
+
+                        if ((nextXY - currentXY).sqrMagnitude > 0.000001f)
+                        {
+                            isWalking = true;
+                            HomePosition = new Vector3(nextXY.x, nextXY.y, HomePosition.z);
+                            if (!bossLookTarget.HasValue && Mathf.Abs(nextXY.x - currentXY.x) > 0.001f)
+                                dragonRenderer.flipX = (nextXY.x - currentXY.x) > 0f;
+                        }
                     }
                 }
 
-                // Normal mode: soft separation steering + enforce top 20% exclusion zone
+                // Normal mode: soft separation steering + enforce map terrain & top 20% exclusion zone
                 if (!isWorldBoss && !bossLookTarget.HasValue && Time.time >= freezeMoveUntil && worldBounds.width > 1f)
                 {
                     const float minSep = 3.2f;
@@ -1944,37 +2029,79 @@ namespace TikTokLiveGame
 
                         if (push.sqrMagnitude > 1.44f)
                             push = push.normalized * 1.2f;
-                        HomePosition += new Vector3(push.x, push.y, 0f) * (Time.deltaTime * 0.85f);
+
+                        Vector2 pushedPos = new Vector2(HomePosition.x, HomePosition.y) + push * (Time.deltaTime * 0.85f);
+                        if (mapTerrain == null || mapTerrain.IsWalkable(pushedPos))
+                            HomePosition = new Vector3(pushedPos.x, pushedPos.y, HomePosition.z);
                     }
 
-                    bool hitLeft = HomePosition.x < clampMinX;
-                    bool hitRight = HomePosition.x > clampMaxX;
-                    bool hitBottom = HomePosition.y < clampMinY;
-                    bool hitTop = HomePosition.y > topCeilingY;
-
-                    HomePosition = new Vector3(
-                        Mathf.Clamp(HomePosition.x, clampMinX, clampMaxX),
-                        Mathf.Clamp(HomePosition.y, clampMinY, topCeilingY),
-                        HomePosition.z);
-
-                    bool headingIntoEdge =
-                        (hitLeft && roamTarget.x <= clampMinX + 0.5f) ||
-                        (hitRight && roamTarget.x >= clampMaxX - 0.5f) ||
-                        (hitBottom && roamTarget.y <= clampMinY + 0.5f) ||
-                        (hitTop && roamTarget.y >= topCeilingY - 0.5f);
-
-                    if ((hitLeft || hitRight || hitBottom || hitTop) && (headingIntoEdge || Time.time >= nextEdgeRepickAt))
+                    if (mapTerrain != null)
                     {
-                        nextEdgeRepickAt = Time.time + 0.75f;
-                        PickNextRoamTarget();
+                        Vector2 safePos = mapTerrain.ClampAndPushOutOfBlocked(new Vector2(HomePosition.x, HomePosition.y));
+                        HomePosition = new Vector3(safePos.x, safePos.y, HomePosition.z);
+                    }
+                    else
+                    {
+                        bool hitLeft = HomePosition.x < clampMinX;
+                        bool hitRight = HomePosition.x > clampMaxX;
+                        bool hitBottom = HomePosition.y < clampMinY;
+                        bool hitTop = HomePosition.y > topCeilingY;
+
+                        HomePosition = new Vector3(
+                            Mathf.Clamp(HomePosition.x, clampMinX, clampMaxX),
+                            Mathf.Clamp(HomePosition.y, clampMinY, topCeilingY),
+                            HomePosition.z);
+
+                        bool headingIntoEdge =
+                            (hitLeft && roamTarget.x <= clampMinX + 0.5f) ||
+                            (hitRight && roamTarget.x >= clampMaxX - 0.5f) ||
+                            (hitBottom && roamTarget.y <= clampMinY + 0.5f) ||
+                            (hitTop && roamTarget.y >= topCeilingY - 0.5f);
+
+                        if ((hitLeft || hitRight || hitBottom || hitTop) && (headingIntoEdge || Time.time >= nextEdgeRepickAt))
+                        {
+                            nextEdgeRepickAt = Time.time + 0.75f;
+                            PickNextRoamTarget();
+                        }
                     }
                 }
 
                 if (bossLookTarget.HasValue && Mathf.Abs(bossLookTarget.Value.x - HomePosition.x) > 0.05f)
                     dragonRenderer.flipX = bossLookTarget.Value.x > HomePosition.x;
 
-                Vector3 desiredPos = HomePosition + new Vector3(0f, bob, 0f);
-                transform.position = Vector3.Lerp(transform.position, desiredPos, Time.deltaTime * 8f);
+                float targetElevation = (!isWorldBoss && !pkOverrideActive && mapTerrain != null)
+                    ? mapTerrain.SampleElevation(HomePosition)
+                    : 0f;
+                currentElevation = Mathf.Lerp(currentElevation, targetElevation, Time.deltaTime * 10f);
+
+                if (isWorldBoss)
+                {
+                    strideBounce = bob;
+                }
+                else if (isWalking)
+                {
+                    stridePhase += Time.deltaTime * (7.5f + roamSpeed * 4.5f);
+                    strideBounce = Mathf.Abs(Mathf.Sin(stridePhase)) * 0.065f;
+                    walkTiltDeg = Mathf.Sin(stridePhase) * 2.4f;
+                }
+
+                Vector3 desiredPos = HomePosition + new Vector3(0f, currentElevation + strideBounce, 0f);
+                transform.position = Vector3.Lerp(transform.position, desiredPos, Time.deltaTime * 10f);
+
+                if (shadowRenderer != null)
+                {
+                    shadowRenderer.gameObject.SetActive(!isWorldBoss && !isBossCompact && !isDimmed);
+                    shadowRenderer.transform.localPosition = new Vector3(0f, -strideBounce * 0.85f - 0.06f, 0.05f);
+                    float shadowWidth = Mathf.Max(0.85f, 1.18f - strideBounce * 1.6f);
+                    shadowRenderer.transform.localScale = new Vector3(shadowWidth, 0.38f, 1f);
+                }
+
+                if (!isFocusedOrder && !isWorldBoss && worldBounds.height > 0.1f)
+                {
+                    int curDepth = Mathf.Clamp(Mathf.RoundToInt((worldBounds.yMax - HomePosition.y) * 4f), 0, 120);
+                    if (curDepth != lastDepthOrder)
+                        ApplySortingOrders();
+                }
             }
 
             UpdatePkCombatOffset();
@@ -2007,9 +2134,20 @@ namespace TikTokLiveGame
                     visualRoot.localRotation = Quaternion.Euler(0f, 0f, idleSway);
                 }
             }
+            else if (isWalking)
+            {
+                visualRoot.localRotation = Quaternion.Euler(0f, 0f, walkTiltDeg);
+                if (dragonRenderer != null)
+                    dragonRenderer.transform.localScale = Vector3.one;
+            }
             else
             {
                 visualRoot.localRotation = Quaternion.identity;
+                if (dragonRenderer != null)
+                {
+                    float breathY = 1f + Mathf.Sin(Time.time * 2.2f + phase) * 0.015f;
+                    dragonRenderer.transform.localScale = new Vector3(1f, breathY, 1f);
+                }
             }
         }
 

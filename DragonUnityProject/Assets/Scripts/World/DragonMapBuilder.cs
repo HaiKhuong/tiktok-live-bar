@@ -20,16 +20,17 @@ namespace TikTokLiveGame
         private const int WorldPxH = GridRows * TilePxH; // 864
 
         public Rect WorldBounds { get; private set; }
+        public DragonMapTerrain Terrain { get; private set; }
 
         public void Build()
         {
             Shader unlitShader = Shader.Find("Unlit/Texture") ?? Shader.Find("Sprites/Default");
             string mapDir = Path.Combine(Application.streamingAssetsPath, "Map");
 
-            if (UseMergedSingleMap && TryBuildMergedSingleMap(mapDir, unlitShader))
-                return;
+            if (!UseMergedSingleMap || !TryBuildMergedSingleMap(mapDir, unlitShader))
+                BuildLegacyTiledMap(mapDir, unlitShader);
 
-            BuildLegacyTiledMap(mapDir, unlitShader);
+            Terrain = new DragonMapTerrain(WorldBounds);
         }
 
         private bool TryBuildMergedSingleMap(string mapDir, Shader unlitShader)

@@ -130,6 +130,7 @@ namespace TikTokLiveGame
 
         private void OnGUI()
         {
+            if (DragonMapZoneEditor.IsAnyEditorActive) return;
             EnsureStyles();
             float scale = Mathf.Clamp(Mathf.Min(Screen.width / 540f, Screen.height / 960f), 0.75f, 1.5f);
             Matrix4x4 prev = GUI.matrix;
